@@ -26,6 +26,12 @@ a = load('automation-forge')
 
 
 class Updates(unittest.TestCase):
+    def test_monitor_reports_failed_group_without_echoing_updater_output(self):
+        output = 'sensitive-token\n[\n  {\n    "group": "manual",\n    "status": "failure",\n    "exit_code": 1\n  }\n]'
+        diagnostic = m.check_diagnostics(output, 'secret stderr', 1, True)
+        self.assertEqual(diagnostic, {'exitCode': 1, 'trackedFilesChanged': False, 'failedGroups': ['manual']})
+        self.assertNotIn('secret', json.dumps(diagnostic))
+
     def test_updater_failure_detail_redacts_credentials(self):
         text = 'noise\nerror: unable to download https://u:p@api.github.com/x: HTTP error 403 ghp_abcDEF123 secret-tok'
         detail = u.safe_detail(text, 'secret-tok')
@@ -202,6 +208,75 @@ class ApiRetries(unittest.TestCase):
             with patch.object(a, 'api_once', side_effect=error) as once, patch.object(a.time, 'sleep'):
                 with self.assertRaises(type(error)): a.api(self.rules, method, '/x')
             self.assertEqual(once.call_count, 1, (method, error))
+
+    def test_dispatch_input_checks_retries_transient_post_errors_after_rechecking_runs(self):
+        rules = {'forge': 'github', 'repository': 'owner/tool', 'branch': 'main', 'inputCheckWorkflows': ['native.yml']}
+        pr = {'head': {'ref': 'automation/input-updates', 'sha': 'a' * 40}}
+        # First workflow sees 502 on POST then succeeds after re-check GET sees [];
+        # second workflow sees TimeoutError on POST then retry GET finds the run already created.
+        calls = []
+        responses = [
+            {'workflow_runs': []},
+            HTTPError('u', 502, 'bad gateway', {}, None),
+            {'workflow_runs': []},
+            None,
+            {'workflow_runs': []},
+            TimeoutError('timed out'),
+            {'workflow_runs': [{'id': 42}]},
+        ]
+        def fake_api(r, method, endpoint, data=None):
+            calls.append((method, endpoint))
+            item = responses.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+        with patch.object(a, 'api', side_effect=fake_api), patch.object(a.time, 'sleep') as sleep:
+            self.assertTrue(a.dispatch_input_checks(rules, '/repos/owner/tool', pr))
+        self.assertEqual(responses, [])
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [a.API_RETRY_DELAYS[0], a.API_RETRY_DELAYS[0]])
+        posts = [c for c in calls if c[0] == 'POST']
+        self.assertEqual(len(posts), 3)
+
+    def test_dispatch_input_checks_bounds_retries_and_fails_immediately_on_403(self):
+        rules = {'forge': 'github', 'repository': 'owner/tool', 'branch': 'main', 'inputCheckWorkflows': ['native.yml']}
+        pr = {'head': {'ref': 'automation/input-updates', 'sha': 'a' * 40}}
+        def fail_502(r, method, endpoint, data=None):
+            if method == 'POST':
+                raise HTTPError('u', 502, 'bad gateway', {}, None)
+            return {'workflow_runs': []}
+        with patch.object(a, 'api', side_effect=fail_502) as mocked, patch.object(a.time, 'sleep') as sleep:
+            with self.assertRaises(HTTPError) as caught:
+                a.dispatch_input_checks(rules, '/repos/owner/tool', pr)
+            self.assertEqual(caught.exception.code, 502)
+        self.assertEqual(len([c for c in mocked.call_args_list if c.args[1] == 'POST']), 1 + len(a.API_RETRY_DELAYS))
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], list(a.API_RETRY_DELAYS))
+
+        for code in (403, 422):
+            def fail_non_transient(r, method, endpoint, data=None, *, _code=code):
+                if method == 'POST':
+                    raise HTTPError('u', _code, 'rejected', {}, None)
+                return {'workflow_runs': []}
+            with patch.object(a, 'api', side_effect=fail_non_transient) as mocked, patch.object(a.time, 'sleep') as sleep:
+                with self.assertRaises(HTTPError) as caught:
+                    a.dispatch_input_checks(rules, '/repos/owner/tool', pr)
+                self.assertEqual(caught.exception.code, code)
+            self.assertEqual(len([c for c in mocked.call_args_list if c.args[1] == 'POST']), 1)
+            sleep.assert_not_called()
+
+    def test_report_tolerates_disabled_issues_410(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(a.os.environ, {'RUNNER_TEMP': directory}), \
+                patch.object(a, 'attribution', return_value=''):
+            (Path(directory) / 'version-monitor.json').write_text('{}')
+            with patch.object(a, 'api', side_effect=HTTPError('u', 410, 'Issues disabled', {}, None)):
+                a.report({'forge': 'github', 'repository': 'owner/tool'})
+            with patch.object(a, 'api', side_effect=[[], HTTPError('u', 410, 'Issues disabled', {}, None)]):
+                a.report({'forge': 'github', 'repository': 'owner/tool'})
+            for code in (403, 404):
+                with patch.object(a, 'api', side_effect=HTTPError('u', code, 'err', {}, None)), \
+                        self.assertRaises(HTTPError) as caught:
+                    a.report({'forge': 'github', 'repository': 'owner/tool'})
+                self.assertEqual(caught.exception.code, code)
 
 
 class ImportFromDerivation(unittest.TestCase):

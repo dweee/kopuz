@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import hashlib
 import importlib.util
 import contextlib
 import io
@@ -299,6 +300,89 @@ class InventoryPolicy(unittest.TestCase):
         self.assertEqual(self.policy({'x86_64-linux': ['setup']})['repository'], 'o/r')
         with self.assertRaisesRegex(ValueError, 'Build-only packages must belong'):
             self.policy({'x86_64-linux': ['missing']})
+
+    def test_paused_packages_and_checks_are_validated_and_excluded_from_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'ci').mkdir()
+            targets = {'x86_64-linux': [{'attribute': 'packages.x86_64-linux.app', 'visibility': 'public'}]}
+            base = {'version': 1, 'forge': 'github', 'repository': 'o/r',
+                    'remote': 'https://github.com/o/r.git', 'targets': targets}
+            with patch.object(c, 'ROOT', root):
+                (root/'ci/channels.json').write_text(json.dumps(base | {'pausedPackages': ['setup']}))
+                with self.assertRaisesRegex(ValueError, 'require a package inventory'):
+                    c.policy()
+                (root/'nix').mkdir()
+                (root/'nix/platforms.json').write_text(json.dumps({'x86_64-linux': ['app', 'setup']}))
+                (root/'ci/channels.json').write_text(json.dumps(base | {'pausedPackages': ['setup'], 'pausedChecks': ['setup-module']}))
+                self.assertEqual(c.policy()['pausedPackages'], ['setup'])
+                (root/'ci/channels.json').write_text(json.dumps(base | {'pausedPackages': ['setup', 'unknown']}))
+                with self.assertRaisesRegex(ValueError, 'catalog native inventory'):
+                    c.policy()
+                for bad_field in ('pausedPackages', 'pausedChecks'):
+                    for bad_val in ('setup', ['bad/name'], ['']):
+                        (root/'ci/channels.json').write_text(json.dumps(base | {bad_field: bad_val}))
+                        with self.subTest(field=bad_field, value=bad_val), self.assertRaisesRegex(ValueError, 'Invalid paused'):
+                            c.policy()
+
+    def test_tool_hash_manifest_rejects_modified_or_missing_helpers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'ci').mkdir()
+            targets = {'x86_64-linux': [{'attribute': 'packages.x86_64-linux.app', 'visibility': 'public'}]}
+            (root/'ci/channels.json').write_text(json.dumps({'version': 1, 'forge': 'github', 'repository': 'o/r',
+                                                             'remote': 'https://github.com/o/r.git', 'targets': targets}))
+            hashes = {}
+            for name in c.CORE_TOOL_HASHES:
+                path = root / 'ci' / name
+                path.write_bytes(b'# clean helper\n')
+                hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            helper = root / 'ci/release-channel.py'
+            digest = hashes['release-channel.py']
+            manifest = root / 'ci/channel-tool-hashes.json'
+            with patch.object(c, 'ROOT', root):
+                # Absent manifest remains allowed for older consumers and fixtures.
+                self.assertEqual(c.policy()['repository'], 'o/r')
+                manifest.write_text(json.dumps(hashes))
+                self.assertEqual(c.policy()['repository'], 'o/r')
+                helper.write_bytes(b'# tampered helper\n')
+                with self.assertRaisesRegex(ValueError, 'do not match'):
+                    c.policy()
+                helper.unlink()
+                with self.assertRaisesRegex(ValueError, 'do not match'):
+                    c.policy()
+                helper.write_bytes(b'# clean helper\n')
+                outside = Path(directory) / 'outside.py'
+                outside.write_bytes(b'# clean helper\n')
+                helper.unlink()
+                helper.symlink_to(outside)
+                with self.assertRaisesRegex(ValueError, 'do not match'):
+                    c.policy()
+                helper.unlink()
+                helper.write_bytes(b'# clean helper\n')
+                for bad_manifest in (json.dumps({}), json.dumps(['release-channel.py'])):
+                    manifest.write_text(bad_manifest)
+                    with self.assertRaisesRegex(ValueError, 'Invalid'):
+                        c.policy()
+                manifest.write_text(json.dumps({k: v for k, v in hashes.items() if k != 'automation-forge.py'}))
+                with self.assertRaisesRegex(ValueError, 'Incomplete'):
+                    c.policy()
+                for bad_entry in (hashes | {'../escape.py': digest},
+                                  hashes | {'.': digest},
+                                  hashes | {'..': digest},
+                                  hashes | {'release-channel.py': 'not-hex'}):
+                    manifest.write_text(json.dumps(bad_entry))
+                    with self.assertRaisesRegex(ValueError, 'Malformed'):
+                        c.policy()
+                real_manifest = Path(directory) / 'real-manifest.json'
+                real_manifest.write_text(json.dumps(hashes))
+                manifest.unlink()
+                manifest.symlink_to(real_manifest)
+                with self.assertRaisesRegex(ValueError, 'Invalid'):
+                    c.policy()
+                real_manifest.unlink()
+                with self.assertRaisesRegex(ValueError, 'Invalid'):
+                    c.policy()
 
 
 class CacheIdentity(unittest.TestCase):
@@ -1026,7 +1110,8 @@ class ArchiveIsEvidenceNotAGate(unittest.TestCase):
 
     def test_the_archive_check_raises_the_dedicated_mismatch_type(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(c, 'archived_manifest', side_effect=c.ArchiveProofMismatch('x')), \
-                patch.object(c, 'run', return_value=''), patch.object(c, 'ROOT', Path(directory)):
+                patch.object(c, 'run', return_value=''), patch.object(c, 'ROOT', Path(directory)), \
+                patch.dict(os.environ, {'NIX_SHARED_DAEMON': '0'}):
             (Path(directory)/'ci').mkdir()
             (Path(directory)/'ci/retained-archives.json').write_text(json.dumps(
                 {'version': 1, 'releases': {self.SHA: {'x86_64-linux': '/nix/store/' + 'z'*0 + '0'*32 + '-retained-release'}}}))
@@ -1161,6 +1246,13 @@ class PublishedMetadataGate(unittest.TestCase):
 
 
 class NativeCheckSelection(unittest.TestCase):
+    def test_paused_native_checks_include_paused_packages_and_checks(self):
+        rules = {'pausedPackages': ['horizon', 'horizon-server'], 'pausedChecks': ['horizon-server-module']}
+        checks = ['horizon', 'horizon-server', 'horizon-server-module', 'horizon-darwin-module', 'real-test']
+        self.assertEqual(c.paused_native_checks(rules, checks),
+                         {'horizon', 'horizon-server', 'horizon-server-module'})
+        self.assertEqual(c.paused_native_checks({}, checks), set())
+
     def test_checks_reusing_inventory_outputs_are_skipped(self):
         outputs = {'hello': [A], 'multi': [A, B], 'real-test': ['/nix/store/' + 'c'*32 + '-test']}
         self.assertEqual(c.distinct_checks(outputs, [A]), ['multi', 'real-test'])
@@ -1818,7 +1910,8 @@ class RetainedArchives(unittest.TestCase):
             selection = {'version': 1, 'releases': {'c'*40: {'x86_64-linux': archive}}}
             (Path(directory) / 'ci/retained-archives.json').write_text(json.dumps(selection))
             with patch.object(c, 'run', return_value='') as run, \
-                    patch.object(c, 'archived_manifest', return_value='validated'):
+                    patch.object(c, 'archived_manifest', return_value='validated'), \
+                    patch.dict(os.environ, {'NIX_SHARED_DAEMON': '0'}):
                 self.assertEqual(c.retained_archive({}, 'c'*40, 'x86_64-linux', {}, [A], {}), 'validated')
             self.assertEqual(run.call_args_list[0].args,
                              ('nix', 'store', 'verify', '--store', c.CACHE, '--sigs-needed', '1', archive))

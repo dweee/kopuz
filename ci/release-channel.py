@@ -321,6 +321,34 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+CORE_TOOL_HASHES = (
+    'caches.json', 'cache-config.py', 'release-channel.py', 'automation-forge.py',
+    'configure-niks3.py', 'push-niks3.py', 'niks3-oidc-token.py', 'install-niks3.sh',
+    'retain-build-outputs.py', 'transfer-closures.py', 'update-inputs.py', 'update-monitor.py',
+)
+
+
+def verify_tool_hashes():
+    """Detect drift between installed ci/ helpers and ci/channel-tool-hashes.json when present."""
+    manifest_path = ROOT / 'ci/channel-tool-hashes.json'
+    if manifest_path.is_symlink():
+        raise ValueError('Invalid channel tool hash manifest')
+    if not manifest_path.exists():
+        return
+    recorded = json.loads(manifest_path.read_text())
+    if not isinstance(recorded, dict) or not recorded:
+        raise ValueError('Invalid channel tool hash manifest')
+    if any(name not in recorded for name in CORE_TOOL_HASHES):
+        raise ValueError('Incomplete channel tool hash manifest')
+    for name, expected in recorded.items():
+        if (not isinstance(name, str) or name in {'.', '..'} or not re.fullmatch(r'[A-Za-z0-9._-]+', name)
+                or not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected)):
+            raise ValueError('Malformed entry in channel tool hash manifest')
+        target = ROOT / 'ci' / name
+        if target.is_symlink() or not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != expected:
+            raise ValueError('Channel helper bytes do not match ci/channel-tool-hashes.json: ' + name)
+
+
 def policy():
     value = json.loads((ROOT / 'ci/channels.json').read_text())
     if (value.get('version') != 1 or (not value.get('targets') and not value.get('excludedSystems')) or
@@ -350,13 +378,29 @@ def policy():
                 raise ValueError('Invalid target')
             if value['forge'] == 'github' and target['visibility'] == 'private':
                 raise ValueError('Private source cannot use GitHub')
+    paused_packages = value.get('pausedPackages', [])
+    if (not isinstance(paused_packages, list)
+            or any(not isinstance(p, str) or not re.fullmatch(r'[\w+-]+', p) for p in paused_packages)):
+        raise ValueError('Invalid paused packages')
+    paused_checks = value.get('pausedChecks', [])
+    if (not isinstance(paused_checks, list)
+            or any(not isinstance(c, str) or not re.fullmatch(r'[\w+-]+', c) for c in paused_checks)):
+        raise ValueError('Invalid paused checks')
     inventory_file = ROOT / 'nix/platforms.json'
+    if paused_packages and not inventory_file.exists():
+        raise ValueError('Paused packages require a package inventory')
     if inventory_file.exists():
         inventory = json.loads(inventory_file.read_text())
         owners_file = ROOT / 'nix/forks.json'
         owners = ({p for entry in json.loads(owners_file.read_text()).values() for p in entry['packages']}
                   if owners_file.exists() and not value.get('integrationInventory') else set())
         expected = {'packages.'+s+'.'+p for s, ps in inventory.items() for p in ps if p not in owners}
+        paused = set(paused_packages)
+        if paused:
+            paused_targets = {target for target in expected if target.rsplit('.', 1)[-1] in paused}
+            if paused != {target.rsplit('.', 1)[-1] for target in paused_targets}:
+                raise ValueError('Paused packages must belong to the catalog native inventory')
+            expected -= paused_targets
         build_only_file = ROOT / 'nix/build-only-packages.json'
         if build_only_file.exists():
             build_only = {'packages.'+s+'.'+p for s, ps in json.loads(build_only_file.read_text()).items() for p in ps}
@@ -369,6 +413,7 @@ def policy():
         actual = {t['attribute'] for ts in value['targets'].values() for t in ts}
         if actual != expected:
             raise ValueError('Channel policy does not cover the current package/platform inventory')
+    verify_tool_hashes()
     return value
 
 
@@ -882,6 +927,12 @@ def distinct_checks(check_outputs, roots):
     """
     built = set(roots)
     return sorted(name for name, paths in check_outputs.items() if not set(paths) <= built)
+
+
+def paused_native_checks(rules, checks):
+    """Apply explicit catalog package/check pauses to native flake checks."""
+    paused = set(rules.get('pausedPackages', [])) | set(rules.get('pausedChecks', []))
+    return paused.intersection(checks)
 
 
 def audit(rules, sha, system, record, env, flake=None, expression=None):
@@ -1591,10 +1642,17 @@ def build(system):
         check_outputs = native_check_outputs(flake, system, env)
         if set(check_outputs) != set(checks):
             raise ValueError('Native check inventory changed during evaluation')
-        distinct = distinct_checks(check_outputs, roots)
-        print(f'Building {len(distinct)} of {len(checks)} native checks; the other '
-              f'{len(checks) - len(distinct)} are inventory outputs already built and published', flush=True)
-        progress(f'checks 0/{len(distinct)} ({len(checks) - len(distinct)} are inventory outputs)', force=True)
+        paused = paused_native_checks(rules, checks)
+        active_outputs = {name: paths for name, paths in check_outputs.items() if name not in paused}
+        distinct = distinct_checks(active_outputs, roots)
+        covered = len(active_outputs) - len(distinct)
+        if paused:
+            print(f'Building {len(distinct)} of {len(checks)} native checks; '
+                  f'{len(paused)} paused, {covered} covered by published inventory outputs', flush=True)
+        else:
+            print(f'Building {len(distinct)} of {len(checks)} native checks; the other '
+                  f'{covered} are inventory outputs already built and published', flush=True)
+        progress(f'checks 0/{len(distinct)} ({covered} are inventory outputs)', force=True)
         for number, name in enumerate(distinct, 1):
             native_build_ready(rules, system, env)
             progress(f'checks {number}/{len(distinct)} ' + name, force=number == len(distinct))

@@ -111,15 +111,22 @@ def report(rules):
     body += 'checks with errors and unclassified files are not considered current.\n\n'
     body += '```json\n' + json.dumps(value, indent=2) + '\n```\n\n' + marker
     prefix = '/repos/' + rules['repository']
-    phase('find-monitor-issue')
-    issues = api(rules, 'GET', prefix + '/issues?state=open&limit=100&per_page=100')
-    existing = next((i for i in issues if marker in (i.get('body') or '') and not i.get('pull_request')), None)
-    if existing:
-        phase('update-monitor-issue')
-        api(rules, 'PATCH', prefix + '/issues/' + str(existing['number']), {'body': body})
-    else:
-        phase('create-monitor-issue')
-        api(rules, 'POST', prefix + '/issues', {'title': 'Manual package and file version monitoring', 'body': body})
+    try:
+        phase('find-monitor-issue')
+        issues = api(rules, 'GET', prefix + '/issues?state=open&limit=100&per_page=100')
+        existing = next((i for i in issues if marker in (i.get('body') or '') and not i.get('pull_request')), None)
+        if existing:
+            phase('update-monitor-issue')
+            api(rules, 'PATCH', prefix + '/issues/' + str(existing['number']), {'body': body})
+        else:
+            phase('create-monitor-issue')
+            api(rules, 'POST', prefix + '/issues', {'title': 'Manual package and file version monitoring', 'body': body})
+    except HTTPError as error:
+        if error.code != 410:
+            raise
+        error.close()
+        print('Issues are disabled on ' + rules['repository'] + '; skipping monitoring issue update')
+        return
     print('Updated the repository version-monitoring issue')
 
 
@@ -158,11 +165,26 @@ def dispatch_input_checks(rules, prefix, pr):
         if not re.fullmatch(r'[A-Za-z0-9_-]+[.]ya?ml', workflow):
             raise ValueError('Invalid input check workflow')
         endpoint = prefix + '/actions/workflows/' + workflow
+        runs_endpoint = endpoint + '/runs?head_sha=' + sha + '&per_page=1' + ('&event=workflow_dispatch' if workflow == PR_CHECKS else '')
         try:
-            runs = api(rules, 'GET', endpoint + '/runs?head_sha=' + sha + '&per_page=1' + ('&event=workflow_dispatch' if workflow == PR_CHECKS else ''))
-            if not runs.get('workflow_runs'):
+            delays = iter(API_RETRY_DELAYS)
+            while True:
+                runs = api(rules, 'GET', runs_endpoint)
+                if runs.get('workflow_runs'):
+                    break
                 phase('dispatch-input-checks')
-                api(rules, 'POST', endpoint + '/dispatches', {'ref': branch})
+                try:
+                    api(rules, 'POST', endpoint + '/dispatches', {'ref': branch})
+                    break
+                except (HTTPError, URLError, OSError) as error:
+                    delay = next(delays, None)
+                    if delay is None or not transient_api_failure(error):
+                        raise
+                    if isinstance(error, HTTPError):
+                        error.close()
+                    print('Retrying dispatch after a transient API failure in ' + str(delay) + 's',
+                          file=sys.stderr, flush=True)
+                    time.sleep(delay)
             if workflow == PR_CHECKS:
                 pr_checks = True
         except HTTPError as error:

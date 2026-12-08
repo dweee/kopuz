@@ -86,7 +86,7 @@ jobs:
         - runner: ubuntu-24.04-arm
           system: aarch64-linux
           package: default
-        - runner: macos-15
+        - runner: macos-26
           system: aarch64-darwin
           package: default
     steps:

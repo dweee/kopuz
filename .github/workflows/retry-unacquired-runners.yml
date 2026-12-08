@@ -13,10 +13,12 @@ name: Retry unacquired runners
     - completed
 permissions:
   actions: write
+  checks: read
 jobs:
   retry:
-    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.repository.full_name
-      == github.repository }}
+    if: ${{ (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
+      && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.repository.full_name == github.repository
+      }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -25,20 +27,40 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         REPOSITORY: ${{ github.repository }}
         RUN_ID: ${{ github.event.workflow_run.id }}
+        RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
       run: |
         set -euo pipefail
-        jobs=$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest" --jq '.jobs[]' | jq -s .)
+        run="repos/$REPOSITORY/actions/runs/$RUN_ID"
+        jobs=$(gh api --paginate "$run/attempts/1/jobs?per_page=100" --jq '.jobs[]' | jq -s .)
         # GitHub reports a job that never got a hosted runner as cancelled (or failed) with no steps.
         unacquired='[]'
         for id in $(jq -r '.[] | select((.conclusion == "failure" or .conclusion == "cancelled") and (.steps | length) == 0) | .id' <<< "$jobs"); do
-          if gh api "repos/$REPOSITORY/check-runs/$id/annotations" --jq '.[].message' | grep -q 'was not acquired by Runner'; then
+          messages=$(gh api --paginate "repos/$REPOSITORY/check-runs/$id/annotations" --jq '.[].message')
+          if grep -Fq 'was not acquired by Runner' <<< "$messages"; then
             unacquired=$(jq -c --argjson id "$id" '. + [$id]' <<< "$unacquired")
           fi
         done
         count=$(jq length <<< "$unacquired")
-        real=$(jq --argjson ids "$unacquired" '[.[] | select(.conclusion == "failure" and (.id | IN($ids[]) | not))] | length' <<< "$jobs")
-        echo "never acquired a runner: $count; other failed jobs: $real"
-        # Only an infrastructure-only failure is retried; any real failure stays red.
-        if [ "$count" -gt 0 ] && [ "$real" -eq 0 ]; then
+        other=$(jq --argjson ids "$unacquired" '[.[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | select(.id | IN($ids[]) | not)] | length' <<< "$jobs")
+        echo "never acquired a runner: $count; other unsuccessful jobs: $other"
+        if [ "$count" -eq 0 ] || [ "$other" -gt 0 ]; then
+          exit 0
+        fi
+        # A delayed completion event can arrive after somebody has already retried.
+        attempt=$(gh api "$run" --jq '.run_attempt')
+        if [ "$attempt" != 1 ]; then
+          exit 0
+        fi
+        if [ "$count" -eq 1 ]; then
+          gh run rerun --job "$(jq -r '.[0]' <<< "$unacquired")" --repo "$REPOSITORY"
+        elif [ "$RUN_CONCLUSION" = cancelled ] && jq -e 'any(.[]; .conclusion == "cancelled")' <<< "$jobs" >/dev/null; then
+          # GitHub only accepts one job ID per retry. Requeue the run once so every
+          # cancelled sibling gets a runner, provided no completed work is replayed.
+          if jq -e --argjson ids "$unacquired" 'any(.[]; .conclusion != "skipped" and (.id | IN($ids[]) | not))' <<< "$jobs" >/dev/null; then
+            echo "::error::Run $RUN_ID has completed work. Review before retrying unacquired jobs $unacquired."
+            exit 1
+          fi
+          gh run rerun "$RUN_ID" --repo "$REPOSITORY"
+        else
           gh run rerun "$RUN_ID" --repo "$REPOSITORY" --failed
         fi

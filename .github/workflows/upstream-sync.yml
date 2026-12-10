@@ -15,6 +15,7 @@ jobs:
       id-token: write
       contents: write
       pull-requests: write
+      issues: write
       actions: write
       checks: read
     uses: dweee/dave-fork-ci/.github/workflows/upstream-sync.yml@8e67901d6a0e8feaaf518a17bcde23bd825c7b88

@@ -26,7 +26,13 @@
       "checks": [
         "qobuz"
       ],
-      "tests": []
+      "tests": [
+        [
+          "bash",
+          "scripts/flake-apps.sh",
+          "check"
+        ]
+      ]
     }
   ]
 }

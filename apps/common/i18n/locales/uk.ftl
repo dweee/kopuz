@@ -218,6 +218,7 @@ playlist_name_input = Назва плейлисту
 browser_sign_in_needs_host = Для входу через браузер потрібен доступ до хост-системи. Виконайте команду нижче та перезапустіть kopuz.
 browser_playback_needs_host = Відтворення відбувається в браузері на хост-системі, до якої цей Flatpak поки не має доступу. Виконайте команду нижче та перезапустіть kopuz.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = Медіа сервер
 saved_servers = Збережені сервери
@@ -269,6 +270,20 @@ track_count =
         [few] { $count } треки
         [many] { $count } треків
        *[other] { $count } треку
+    }
+album_count =
+    { $count ->
+        [one] { $count } альбом
+        [few] { $count } альбоми
+        [many] { $count } альбомів
+       *[other] { $count } альбому
+    }
+artist_count =
+    { $count ->
+        [one] { $count } виконавець
+        [few] { $count } виконавці
+        [many] { $count } виконавців
+       *[other] { $count } виконавця
     }
 songs = пісні
 min = хв
@@ -673,6 +688,7 @@ sort_field_genre = Жанр
 sort_field_album = Альбом
 sort_field_duration = Тривалість
 sort_field_date_added = Дата додавання
+sort_field_last_played = Востаннє відтворено
 sort_field_name = Ім'я
 sort_field_tracks = Треки
 sort_field_albums = Альбоми
@@ -811,12 +827,15 @@ prefer_word_synced_lyrics_description = Ask every lyrics provider for word-by-wo
 lyrics_offset_description = Shift the lyrics against the audio, in milliseconds.
 lyrics_offset_auto_description = Shift by the engine's measured output latency, currently { $latency } ms.
 crossfade_description = Overlap the end of one track with the start of the next.
+smart_crossfade = Розумний кросфейд
+smart_crossfade_description = Відтворює треки одного альбому без переходу і починає перехід там, де закінчується музика, а не після тиші.
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
 sample_rate_mode_description = Resample to the system rate, or follow each track's own.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
+language_auto = System default
 
 interface_nav = Navigation
 interface_nav_position = Navigation bar
@@ -905,6 +924,7 @@ job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = Чергу замінено
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -995,6 +1015,15 @@ library_group_unknown = Unknown
 library_columns = Columns
 library_column_plays = Plays
 library_column_format = Format
+library_column_rating = Оцінка
+rate_stars =
+    { $count ->
+        [one] Поставити { $count } зірку
+        [few] Поставити { $count } зірки
+        [many] Поставити { $count } зірок
+       *[other] Поставити { $count } зірки
+    }
+clear_rating = Скинути оцінку
 library_column_quality = Quality
 library_density = Row height
 library_density_description = How much room each row is given.
@@ -1066,7 +1095,6 @@ daemon_newer = Kopuz was updated while it was open. Restart it to finish updatin
 sign_in_with_webview = Sign in within Kopuz
 webview_sign_in_help = Sign-in opens inside Kopuz. Close the sign-in window to cancel.
 
-settings_group_app = Застосунок
 settings_group_playback = Відтворення
 settings_group_services = Сервіси
 settings_group_theme = Тема
@@ -1086,6 +1114,19 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music
@@ -1254,6 +1295,14 @@ plugin_install = Install
 plugin_update = Update
 plugin_remove = Remove
 plugin_working = Working…
+plugin_integration = Integration
+plugin_integration_hint = Adds an integration rather than a source. Turn it on under Connectivity.
+plugin_set_up = Set up
+plugin_controls_playback = Can play, pause, skip and change what is queued. Only install it if you trust it.
+plugin_reads_library = Can see your library, playlists and favorites. Only install it if you trust it.
+plugin_reads_audio = Can read the audio of your tracks. Only install it if you trust it.
+plugin_keeps_storage = Keeps data of its own. Only install it if you trust it.
+plugin_tab_empty = Nothing here for this track
 library_empty_offline = Nothing is available offline yet
 library_empty_offline_detail = Download songs, or play them while online, to keep them for offline listening.
 
@@ -1269,8 +1318,8 @@ removable_listen_help = Switch to this disc and start listening? It stays availa
 removable_later = Not now
 removable_listen = Listen
 removable_temporary = Temporary — until ejected
-discord_presence_upload_cover = Upload local covers for Discord
-discord_presence_upload_cover_help = When a local song has no cover MusicBrainz or iTunes can find, its embedded art is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
+discord_presence_upload_cover = Upload covers Discord can't reach
+discord_presence_upload_cover_help = When a song has no cover MusicBrainz or iTunes can find, its own art (embedded in a local file, or from your Subsonic server) is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
 discord_presence_listen_button = Show a "Listen on Kopuz" button
 discord_presence_listen_button_help = For songs from a source anyone can play, such as YouTube Music, your Discord card gets a button that starts the song where you are in it, followed by what you have queued. Friends without Kopuz land on its download page.
 listen_link_playing = Playing the shared song
@@ -1280,8 +1329,6 @@ listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
 playlist_imported = Imported { $matched } songs.
 playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
-swiped_play_next = «{ $title }» буде наступним
-swiped_add_to_queue = «{ $title }» додано до черги
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
 output_device = Output device
@@ -1309,6 +1356,7 @@ interface_notifications_track_in_app = У застосунку
 interface_notifications_track_desktop = Сповіщення робочого столу
 player_on_other_display = Плеєр на іншому екрані
 import_playlist_link = Імпорт посилання на плейлист Spotify
+listening_day = 24 години
 listening_week = 7 днів
 listening_month = 30 днів
 listening_year = Рік
@@ -1345,4 +1393,223 @@ interface_panel_side = Бік
 interface_panel_side_description = З якого боку сторінки стоїть колонка плейлистів.
 interface_queue_side = Бік колонки черги й тексту
 interface_queue_side_description = З якого боку відкривається колонка черги й тексту.
+artist_info_link = Докладніше про цього виконавця
+radio_from_server = З вашого сервера
+radio_metadata_basis = AudioMuse ще не знає цих пісень, тож це радіо спирається на теги та Last.fm.
+mix_from_queue = Мікс із черги
+sonic_path_start = Почати звуковий шлях звідси
+sonic_path_end = Звуковий шлях до цієї пісні
+sonic_path_marked = Звуковий шлях починається тут. Виберіть «Звуковий шлях до цієї пісні» в іншої пісні.
+integration_controls = Plugin controls
+hub_account = Kopuz Account
+hub_account_description = Sign in to sync your library, control playback across devices, and join Jam sessions.
+hub_server_url = Hub server URL
+hub_server_url_description = Use the default Kopuzer hub or point to your own self-hosted instance.
+hub_sync_enabled = Sync library across devices
+hub_remote_control_enabled = Allow remote control
+hub_email = Email
+hub_display_name = Display name
+hub_sign_in = Sign in
+hub_create_account = Create account
+hub_sign_out = Sign out
+hub_signing_in = Signing in…
+hub_continue_with = Continue with { $provider }
+hub_linked_accounts = Linked accounts
+hub_linked_existing_account = Linked to your existing Kopuz account.
+hub_devices = Devices
+hub_this_device = This device
+hub_revoke_device = Revoke
+hub_passkeys = Passkeys
+hub_no_passkeys = No passkeys registered
+hub_no_devices = No devices registered
+hub_switch_to_register = Need an account? Create one
+hub_switch_to_login = Already have an account? Sign in
+
+hub_jam = Jam
+hub_jam_description = Listen together with friends in sync across different music sources.
+hub_jam_start = Start Jam
+hub_jam_join = Join Jam
+hub_jam_leave = Leave Jam
+hub_jam_invite_code = Invite code or link
+hub_jam_copy_invite = Copy invite link
+hub_jam_invite_copied = Jam invite link copied
+hub_jam_members = Listeners
+hub_jam_queue = Jam queue
+hub_jam_add_current = Add current track
+
+hub_sync_now = Sync now
+hub_sync_status_synced = Synced
+hub_sync_status_syncing = Syncing...
+hub_sync_status_pending = { $count } pending
+hub_sync_status_off = Sync disabled
+
+hub_key_title = Encryption key
+hub_key_missing = Sync and remote control stay off on this device until it has your account's encryption key. Create one on your first device, or enter the recovery code from a device that has it.
+hub_key_create = Create new key
+hub_key_import = Use recovery code
+hub_key_code_placeholder = Recovery code
+hub_key_fingerprint = Key { $fingerprint }
+hub_key_show = Show recovery code
+hub_key_hide = Hide recovery code
+hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your synced data, and the hub cannot recover it for you.
+hub_key_copy = Copy
+hub_key_copied = Recovery code copied
+hub_key_needed = Needs encryption key
+
+# Playlist & Sidebar commands
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Вилучено { $count } трек із плейлиста
+       *[other] Вилучено { $count } треків із плейлиста
+    }
+playlist_track_move_up = Перемістити трек вище в плейлисті
+playlist_track_move_down = Перемістити трек нижче в плейлисті
+panel_move_up = Перемістити вище на бічній панелі
+panel_move_down = Перемістити нижче на бічній панелі
+panel_reset_order = Скинути порядок бічної панелі
+panel_order_reset = Порядок бічної панелі скинуто
+switch_to_source = Перейти до { $source }
+delete_from_disk = Видалити з диска
+remove_from_library = Вилучити з бібліотеки
+delete_tracks_disk_body =
+    { $count ->
+        [1] «{ $name }» буде видалено з диска. Це не можна скасувати.
+        [one] { $count } трек буде видалено з диска. Це не можна скасувати.
+        [few] { $count } треки будуть видалені з диска. Це не можна скасувати.
+        [many] { $count } треків будуть видалені з диска. Це не можна скасувати.
+       *[other] { $count } треків будуть видалені з диска. Це не можна скасувати.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [1] «{ $name }» буде вилучено з бібліотеки.
+        [one] { $count } трек буде вилучено з бібліотеки.
+        [few] { $count } треки будуть вилучені з бібліотеки.
+        [many] { $count } треків будуть вилучені з бібліотеки.
+       *[other] { $count } треків будуть вилучені з бібліотеки.
+    }
+album_delete_disk_body = «{ $name }» і всі його треки буде видалено з диска. Це не можна скасувати.
+album_delete_cache_body = «{ $name }» буде вилучено з кешу.
+playlist_delete_local_body = Плейлист «{ $name }» буде видалено. Його треки залишаться в бібліотеці.
+folder_delete_body = Теку «{ $name }» буде видалено. Плейлисти в ній збережуться.
+shortcuts_reassign = Використати тут
+
+# Shared components
+unmute = Увімкнути звук
+step_down = Зменшити
+step_up = Збільшити
+seek_position = Позиція відтворення
+form_discard_title = Скасувати зміни?
+form_discard_body = Незбережені зміни буде втрачено.
+color_invalid = Введіть колір у форматі #rrggbb.
+remove_cover_body = Поточне зображення буде вилучено.
+radio_live = Наживо
+radio_connecting = Підключення…
+radio_no_streams = У цієї станції немає потоків
+radio_pin = Додати до вибраних
+radio_unpin = Прибрати з вибраних
+radio_more_streams = Показати всі потоки: { $count }
+radio_fewer_streams = Показати менше потоків
+column_move_left = Перемістити { $column } ліворуч
+column_move_right = Перемістити { $column } праворуч
+
+# Pages: home, library, playlists, radio
+reset_home_confirm = Повернути всі розділи «Головної» на місце та знову показати приховані?
+hero_shorter = Зробити вибраний альбом нижчим
+hero_taller = Зробити вибраний альбом вищим
+for_you_failed = Не вдалося завантажити ваш мікс
+source_signed_out_discover = Увійдіть до { $source }, щоб переглядати Discover.
+server_playlist_detail = Плейлист сервера · { $detail }
+cd_rip_hide = Сховати
+cd_rip_runs_on = Копіювання триває у фоновому режимі.
+no_artists_found = У бібліотеці ще немає виконавців
+playlist_tracks_unavailable = Цих треків ще немає в бібліотеці
+playlist_tracks_unavailable_detail = Вони з'являться після синхронізації бібліотеки.
+playlist_folder_empty = Ця тека порожня
+playlist_folder_empty_detail = Перемістіть сюди плейлист із його меню.
+radio_no_stations = Зараз немає доступних станцій
+radio_showing_top = Топ { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } вибрана станція прихована пошуком
+        [few] { $count } вибрані станції приховані пошуком
+        [many] { $count } вибраних станцій приховано пошуком
+       *[other] { $count } вибраних станцій приховано пошуком
+    }
+
+# Pages: settings, onboarding, lyrics, metadata
+settings_locked_count =
+    { $count ->
+        [one] Налаштування, закріплене поза застосунком: { $count }. Його не можна змінити тут.
+       *[other] Налаштування, закріплені поза застосунком: { $count }. Їх не можна змінити тут.
+    }
+theme_delete_body = «{ $name }» буде видалено назавжди.
+theme_delete_in_use_body = «{ $name }» буде видалено назавжди, а Kopuz перемкнеться на типову тему.
+theme_name_required = Дайте темі назву перед збереженням.
+theme_contrast_low = Текст погано читається на цьому фоні (контраст { $ratio }:1, потрібно 4,5:1).
+custom_font_overridden = Не використовується: натомість застосовується шрифт інтерфейсу { $font } з розділу «Інтерфейс».
+reduce_animations_overrides_motion = Поки це ввімкнено, налаштування «Рух» у розділі «Інтерфейс» не діє.
+interface_motion_overridden = «Зменшити анімації» ввімкнено в розділі «Вигляд», тож рух лишається вимкненим.
+interface_font_overrides_file = Використовується ця родина замість файлу шрифту, вибраного в розділі «Вигляд».
+eq_applies_when_on = Увімкніть еквалайзер, щоб почути ці зміни.
+logs_open_failed = Не вдалося відкрити теку журналів: { $error }
+logs_export_failed = Не вдалося експортувати журнали: { $error }
+logs_exported = Журнали експортовано.
+plugin_remove_body = { $name } буде вилучено з Kopuz. Додані ним джерела та інтеграції перестануть працювати.
+source_delete_body = «{ $name }» і його вхід буде видалено, а його треки зникнуть із бібліотеки.
+folder_removed = { $folder } вилучено з цього джерела.
+radio_registry_removed = { $url } вилучено.
+radio_registry_enabled = { $url } увімкнено.
+radio_registry_url = Адреса реєстру
+username_required = Введіть ім'я користувача.
+password_required = Введіть пароль.
+music_upload_read_failed = Не вдалося прочитати цей файл: { $error }
+lyrics_load_failed = Не вдалося завантажити текст пісні
+lyrics_idle = Текст пісні з'явиться тут, коли щось відтворюватиметься.
+onboarding_connect_slow = Це триває довше, ніж зазвичай. Перевірте адресу або спробуйте ще раз.
+onboarding_skip_hint = Налаштування можна запустити знову в Налаштуваннях, у розділі «Загальні».
+onboarding_source_removed = Вилучено: { $name }.
+onboarding_ready_no_source = Музику можна додати будь-коли в Налаштуваннях, у розділі «Бібліотека».
+onboarding_ready_title = Налаштування завершено
+palette_search_failed = Не вдалося виконати пошук
+downloads_status = Завантаження: у черзі { $pending }, з помилкою { $failed }
+metadata_batch_progress = Збережено { $done } з { $total }…
+metadata_batch_saved =
+    { $count ->
+        [one] Оновлено { $count } трек.
+       *[other] Оновлено { $count } треків.
+    }
+cover_read_failed = Не вдалося прочитати це зображення: { $error }
+more_options = Більше параметрів
+folder_name_required = Потрібна назва папки
+playlist_link_required = Вставте посилання на плейлист
+prompt_answer_required = Введіть відповідь
+onboarding_connect_slow_no_address = Це триває довше, ніж зазвичай. Спробуйте ще раз за мить.
+listening_show_stats = Показати статистику прослуховувань
+listening_hide_stats = Сховати статистику прослуховувань
+
+marketplace = Маркетплейс
+marketplace_themes = Теми
+marketplace_themes_description = Переглядайте та встановлюйте теми від спільноти.
+marketplace_themes_empty = Тем спільноти ще немає. Поділіться своєю у розділі «Вигляд» налаштувань.
+marketplace_themes_unreachable = Не вдалося підключитися до маркетплейсу тем: { $error }
+marketplace_theme_apply = Застосувати
+marketplace_theme_active = Активна
+marketplace_theme_open_editor = Відкрити редактор тем
+theme_share_marketplace = Поділитися в маркетплейсі
+theme_share_author = Автор
+theme_share_author_placeholder = Ваше ім’я або нік
+theme_share_author_required = Введіть ім’я автора перед публікацією.
+theme_share_description = Опис
+theme_share_description_placeholder = Короткий опис (необов’язково)
+theme_share_publish = Опублікувати
+theme_share_published = Тему опубліковано в маркетплейсі.
+theme_quick_start = Швидкий старт
+theme_from_preset = Почати з готової теми
+theme_seed_color = Базовий колір
+theme_generate = Згенерувати
+theme_from_image = Із зображення
+theme_from_cover = Із поточного треку
+theme_image_failed = Не вдалося витягти кольори з цього зображення.
+theme_live_preview = Живий перегляд
+theme_reset = Скинути
 service_summary_qobuz = Qobuz · FLAC

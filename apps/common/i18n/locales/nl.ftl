@@ -275,6 +275,7 @@ playlist_name_input = Naam van afspeellijst
 browser_sign_in_needs_host = Inloggen via de browser heeft toegang tot de host nodig. Voer de onderstaande opdracht uit en start kopuz opnieuw.
 browser_playback_needs_host = Afspelen gebeurt in een browser op de host, waartoe deze Flatpak nog geen toegang heeft. Voer de onderstaande opdracht uit en start kopuz opnieuw.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = Mediaserver
 saved_servers = Opgeslagen servers
@@ -324,6 +325,16 @@ track_count =
     { $count ->
         [one] { $count } nummer
        *[other] { $count } nummers
+    }
+album_count =
+    { $count ->
+        [one] { $count } album
+       *[other] { $count } albums
+    }
+artist_count =
+    { $count ->
+        [one] { $count } artiest
+       *[other] { $count } artiesten
     }
 songs = nummers
 min = min
@@ -651,6 +662,7 @@ sort_field_genre = Genre
 sort_field_album = Album
 sort_field_duration = Duur
 sort_field_date_added = Toegevoegd op
+sort_field_last_played = Laatst afgespeeld
 sort_field_name = Naam
 sort_field_tracks = Nummers
 sort_field_albums = Albums
@@ -789,12 +801,15 @@ prefer_word_synced_lyrics_description = Ask every lyrics provider for word-by-wo
 lyrics_offset_description = Shift the lyrics against the audio, in milliseconds.
 lyrics_offset_auto_description = Shift by the engine's measured output latency, currently { $latency } ms.
 crossfade_description = Overlap the end of one track with the start of the next.
+smart_crossfade = Slimme crossfade
+smart_crossfade_description = Speel nummers van één album zonder fade en begin de fade waar de muziek eindigt in plaats van na de stilte.
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
 sample_rate_mode_description = Resample to the system rate, or follow each track's own.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
+language_auto = System default
 
 interface_nav = Navigation
 interface_nav_position = Navigation bar
@@ -883,6 +898,7 @@ job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = Wachtrij vervangen
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -973,6 +989,13 @@ library_group_unknown = Unknown
 library_columns = Columns
 library_column_plays = Plays
 library_column_format = Format
+library_column_rating = Beoordeling
+rate_stars =
+    { $count ->
+        [one] Beoordeel met { $count } ster
+       *[other] Beoordeel met { $count } sterren
+    }
+clear_rating = Beoordeling wissen
 library_column_quality = Quality
 library_density = Row height
 library_density_description = How much room each row is given.
@@ -1044,7 +1067,6 @@ daemon_newer = Kopuz was updated while it was open. Restart it to finish updatin
 sign_in_with_webview = Sign in within Kopuz
 webview_sign_in_help = Sign-in opens inside Kopuz. Close the sign-in window to cancel.
 
-settings_group_app = App
 settings_group_playback = Afspelen
 settings_group_services = Diensten
 settings_group_theme = Thema
@@ -1064,6 +1086,19 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music
@@ -1232,6 +1267,14 @@ plugin_install = Install
 plugin_update = Update
 plugin_remove = Remove
 plugin_working = Working…
+plugin_integration = Integration
+plugin_integration_hint = Adds an integration rather than a source. Turn it on under Connectivity.
+plugin_set_up = Set up
+plugin_controls_playback = Can play, pause, skip and change what is queued. Only install it if you trust it.
+plugin_reads_library = Can see your library, playlists and favorites. Only install it if you trust it.
+plugin_reads_audio = Can read the audio of your tracks. Only install it if you trust it.
+plugin_keeps_storage = Keeps data of its own. Only install it if you trust it.
+plugin_tab_empty = Nothing here for this track
 library_empty_offline = Nothing is available offline yet
 library_empty_offline_detail = Download songs, or play them while online, to keep them for offline listening.
 
@@ -1247,8 +1290,8 @@ removable_listen_help = Switch to this disc and start listening? It stays availa
 removable_later = Not now
 removable_listen = Listen
 removable_temporary = Temporary — until ejected
-discord_presence_upload_cover = Upload local covers for Discord
-discord_presence_upload_cover_help = When a local song has no cover MusicBrainz or iTunes can find, its embedded art is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
+discord_presence_upload_cover = Upload covers Discord can't reach
+discord_presence_upload_cover_help = When a song has no cover MusicBrainz or iTunes can find, its own art (embedded in a local file, or from your Subsonic server) is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
 discord_presence_listen_button = Show a "Listen on Kopuz" button
 discord_presence_listen_button_help = For songs from a source anyone can play, such as YouTube Music, your Discord card gets a button that starts the song where you are in it, followed by what you have queued. Friends without Kopuz land on its download page.
 listen_link_playing = Playing the shared song
@@ -1258,8 +1301,6 @@ listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
 playlist_imported = Imported { $matched } songs.
 playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
-swiped_play_next = "{ $title }" wordt hierna afgespeeld
-swiped_add_to_queue = "{ $title }" toegevoegd aan de wachtrij
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
 output_device = Output device
@@ -1287,6 +1328,7 @@ interface_notifications_track_in_app = In de app
 interface_notifications_track_desktop = Bureaubladmelding
 player_on_other_display = Speler op het andere scherm
 import_playlist_link = Spotify-afspeellijstlink importeren
+listening_day = 24 uur
 listening_week = 7 dagen
 listening_month = 30 dagen
 listening_year = Jaar
@@ -1323,4 +1365,215 @@ interface_panel_side = Kant
 interface_panel_side_description = Aan welke kant van de pagina de afspeellijstkolom staat.
 interface_queue_side = Kant van wachtrij- en songtekstkolom
 interface_queue_side_description = Aan welke kant de vastgezette wachtrij- en songtekstkolom opent.
+artist_info_link = Meer over deze artiest
+radio_from_server = Van je server
+radio_metadata_basis = AudioMuse kent deze nummers nog niet, dus deze radio volgt tags en Last.fm.
+mix_from_queue = Mix uit wachtrij
+sonic_path_start = Klankpad hier starten
+sonic_path_end = Klankpad naar hier
+sonic_path_marked = Het klankpad begint hier. Kies „Klankpad naar hier” bij een ander nummer.
+integration_controls = Plugin controls
+hub_account = Kopuz Account
+hub_account_description = Sign in to sync your library, control playback across devices, and join Jam sessions.
+hub_server_url = Hub server URL
+hub_server_url_description = Use the default Kopuzer hub or point to your own self-hosted instance.
+hub_sync_enabled = Sync library across devices
+hub_remote_control_enabled = Allow remote control
+hub_email = Email
+hub_display_name = Display name
+hub_sign_in = Sign in
+hub_create_account = Create account
+hub_sign_out = Sign out
+hub_signing_in = Signing in…
+hub_continue_with = Continue with { $provider }
+hub_linked_accounts = Linked accounts
+hub_linked_existing_account = Linked to your existing Kopuz account.
+hub_devices = Devices
+hub_this_device = This device
+hub_revoke_device = Revoke
+hub_passkeys = Passkeys
+hub_no_passkeys = No passkeys registered
+hub_no_devices = No devices registered
+hub_switch_to_register = Need an account? Create one
+hub_switch_to_login = Already have an account? Sign in
+
+hub_jam = Jam
+hub_jam_description = Listen together with friends in sync across different music sources.
+hub_jam_start = Start Jam
+hub_jam_join = Join Jam
+hub_jam_leave = Leave Jam
+hub_jam_invite_code = Invite code or link
+hub_jam_copy_invite = Copy invite link
+hub_jam_invite_copied = Jam invite link copied
+hub_jam_members = Listeners
+hub_jam_queue = Jam queue
+hub_jam_add_current = Add current track
+
+hub_sync_now = Sync now
+hub_sync_status_synced = Synced
+hub_sync_status_syncing = Syncing...
+hub_sync_status_pending = { $count } pending
+hub_sync_status_off = Sync disabled
+
+hub_key_title = Encryption key
+hub_key_missing = Sync and remote control stay off on this device until it has your account's encryption key. Create one on your first device, or enter the recovery code from a device that has it.
+hub_key_create = Create new key
+hub_key_import = Use recovery code
+hub_key_code_placeholder = Recovery code
+hub_key_fingerprint = Key { $fingerprint }
+hub_key_show = Show recovery code
+hub_key_hide = Hide recovery code
+hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your synced data, and the hub cannot recover it for you.
+hub_key_copy = Copy
+hub_key_copied = Recovery code copied
+hub_key_needed = Needs encryption key
+
+# Playlist & Sidebar commands
+tracks_removed_from_playlist =
+    { $count ->
+        [one] { $count } nummer uit de afspeellijst verwijderd
+       *[other] { $count } nummers uit de afspeellijst verwijderd
+    }
+playlist_track_move_up = Nummer omhoog verplaatsen in de afspeellijst
+playlist_track_move_down = Nummer omlaag verplaatsen in de afspeellijst
+panel_move_up = Omhoog verplaatsen in de zijbalk
+panel_move_down = Omlaag verplaatsen in de zijbalk
+panel_reset_order = Volgorde van de zijbalk herstellen
+panel_order_reset = Volgorde van de zijbalk hersteld
+switch_to_source = Overschakelen naar { $source }
+delete_from_disk = Van schijf verwijderen
+remove_from_library = Uit bibliotheek verwijderen
+delete_tracks_disk_body =
+    { $count ->
+        [one] „{ $name }“ wordt van de schijf verwijderd. Dit kan niet ongedaan worden gemaakt.
+       *[other] { $count } nummers worden van de schijf verwijderd. Dit kan niet ongedaan worden gemaakt.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] „{ $name }“ wordt uit je bibliotheek verwijderd.
+       *[other] { $count } nummers worden uit je bibliotheek verwijderd.
+    }
+album_delete_disk_body = „{ $name }“ en de nummers erin worden van de schijf verwijderd. Dit kan niet ongedaan worden gemaakt.
+album_delete_cache_body = „{ $name }“ wordt uit de cache verwijderd.
+playlist_delete_local_body = „{ $name }“ wordt verwijderd. De nummers blijven in je bibliotheek.
+folder_delete_body = De map „{ $name }“ wordt verwijderd. De afspeellijsten erin blijven bewaard.
+shortcuts_reassign = In plaats daarvan hier gebruiken
+
+# Shared components
+unmute = Geluid aanzetten
+step_down = Verlagen
+step_up = Verhogen
+seek_position = Afspeelpositie
+form_discard_title = Wijzigingen weggooien?
+form_discard_body = Niet-opgeslagen wijzigingen gaan verloren.
+color_invalid = Voer een kleur in als #rrggbb.
+remove_cover_body = De huidige afbeelding wordt verwijderd.
+radio_live = Live
+radio_connecting = Verbinden…
+radio_no_streams = Deze zender heeft geen streams
+radio_pin = Toevoegen aan selectie
+radio_unpin = Uit selectie verwijderen
+radio_more_streams = Alle { $count } streams tonen
+radio_fewer_streams = Minder streams tonen
+column_move_left = { $column } naar links verplaatsen
+column_move_right = { $column } naar rechts verplaatsen
+
+# Pages: home, library, playlists, radio
+reset_home_confirm = Elke sectie van Home terugzetten op zijn plek en de verborgen secties weer tonen?
+hero_shorter = Het uitgelichte album lager maken
+hero_taller = Het uitgelichte album hoger maken
+for_you_failed = Je mix kon niet worden geladen
+source_signed_out_discover = Log in op { $source } om Ontdekken te bekijken.
+server_playlist_detail = Serverafspeellijst · { $detail }
+cd_rip_hide = Verbergen
+cd_rip_runs_on = Het rippen gaat door op de achtergrond.
+no_artists_found = Nog geen artiesten in je bibliotheek
+playlist_tracks_unavailable = Deze nummers staan nog niet in je bibliotheek
+playlist_tracks_unavailable_detail = Ze verschijnen zodra de bibliotheek is gesynchroniseerd.
+playlist_folder_empty = Deze map is leeg
+playlist_folder_empty_detail = Verplaats hier een afspeellijst via het menu ervan.
+radio_no_stations = Op dit moment zijn er geen zenders beschikbaar
+radio_showing_top = Top { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } geselecteerde zender verborgen door je zoekopdracht
+       *[other] { $count } geselecteerde zenders verborgen door je zoekopdracht
+    }
+
+# Pages: settings, onboarding, lyrics, metadata
+settings_locked_count =
+    { $count ->
+        [one] { $count } instelling is buiten de app vastgezet en kan hier niet worden gewijzigd.
+       *[other] { $count } instellingen zijn buiten de app vastgezet en kunnen hier niet worden gewijzigd.
+    }
+theme_delete_body = „{ $name }“ wordt definitief verwijderd.
+theme_delete_in_use_body = „{ $name }“ wordt definitief verwijderd en Kopuz schakelt terug naar het standaardthema.
+theme_name_required = Geef het thema een naam voordat je het opslaat.
+theme_contrast_low = Tekst is moeilijk leesbaar op deze achtergrond (contrast { $ratio }:1, streef naar 4,5:1).
+custom_font_overridden = Niet in gebruik: het interfacelettertype { $font } onder Interface neemt de plaats in.
+reduce_animations_overrides_motion = Zolang dit aan staat, heeft de instelling Beweging onder Interface geen effect.
+interface_motion_overridden = „Animaties verminderen“ staat aan onder Uiterlijk, dus beweging blijft uit.
+interface_font_overrides_file = Deze familie wordt gebruikt in plaats van het aangepaste lettertypebestand dat onder Uiterlijk is gekozen.
+eq_applies_when_on = Zet de equalizer aan om deze wijzigingen te horen.
+logs_open_failed = Kon de logmap niet openen: { $error }
+logs_export_failed = Kon de logs niet exporteren: { $error }
+logs_exported = Logs geëxporteerd.
+plugin_remove_body = { $name } wordt uit Kopuz verwijderd. De bronnen en integraties die het heeft toegevoegd, werken niet meer.
+source_delete_body = „{ $name }“ en de bijbehorende aanmelding worden verwijderd, en de nummers verdwijnen uit je bibliotheek.
+folder_removed = { $folder } is uit deze bron verwijderd.
+radio_registry_removed = { $url } is verwijderd.
+radio_registry_enabled = { $url } staat aan.
+radio_registry_url = URL van het register
+username_required = Voer je gebruikersnaam in.
+password_required = Voer je wachtwoord in.
+music_upload_read_failed = Kon dat bestand niet lezen: { $error }
+lyrics_load_failed = Songtekst kon niet worden geladen
+lyrics_idle = De songtekst verschijnt hier wanneer een nummer speelt.
+onboarding_connect_slow = Dit duurt langer dan normaal. Controleer het adres of probeer het opnieuw.
+onboarding_skip_hint = Je kunt de installatie opnieuw starten via Instellingen, Algemeen.
+onboarding_source_removed = { $name } is verwijderd.
+onboarding_ready_no_source = Je kunt op elk moment muziek toevoegen via Instellingen, Bibliotheek.
+onboarding_ready_title = Instelling voltooid
+palette_search_failed = Zoeken mislukt
+downloads_status = Downloads: { $pending } in wachtrij, { $failed } mislukt
+metadata_batch_progress = Opslaan: { $done } van { $total }…
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } nummer bijgewerkt.
+       *[other] { $count } nummers bijgewerkt.
+    }
+cover_read_failed = Kon die afbeelding niet lezen: { $error }
+more_options = Meer opties
+folder_name_required = Mapnaam is verplicht
+playlist_link_required = Plak een afspeellijstlink
+prompt_answer_required = Voer een antwoord in
+onboarding_connect_slow_no_address = Dit duurt langer dan normaal. Probeer het zo dadelijk opnieuw.
+listening_show_stats = Luisterstatistieken tonen
+listening_hide_stats = Luisterstatistieken verbergen
+
+marketplace = Marktplaats
+marketplace_themes = Thema’s
+marketplace_themes_description = Blader door en installeer thema’s die door de community zijn gedeeld.
+marketplace_themes_empty = Nog geen communitythema’s beschikbaar. Deel het jouwe via Uiterlijk in Instellingen.
+marketplace_themes_unreachable = Kan de themamarktplaats niet bereiken: { $error }
+marketplace_theme_apply = Toepassen
+marketplace_theme_active = Actief
+marketplace_theme_open_editor = Thema-editor openen
+theme_share_marketplace = Delen op Marktplaats
+theme_share_author = Auteur
+theme_share_author_placeholder = Je naam of gebruikersnaam
+theme_share_author_required = Vul een auteursnaam in voordat je publiceert.
+theme_share_description = Beschrijving
+theme_share_description_placeholder = Korte beschrijving (optioneel)
+theme_share_publish = Publiceren
+theme_share_published = Thema gepubliceerd op de Marktplaats.
+theme_quick_start = Snel starten
+theme_from_preset = Begin vanaf voorinstelling
+theme_seed_color = Basiskleur
+theme_generate = Genereren
+theme_from_image = Uit afbeelding
+theme_from_cover = Uit huidig nummer
+theme_image_failed = Kan geen kleuren uit die afbeelding halen.
+theme_live_preview = Live voorbeeld
+theme_reset = Herstellen
 service_summary_qobuz = Qobuz · FLAC

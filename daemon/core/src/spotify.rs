@@ -481,7 +481,7 @@ impl SpotifySink {
                     && server.service == config::MusicService::Spotify
                     && server.url == client_id
                 {
-                    server.access_token = Some(refreshed.clone());
+                    server.access_token = Some(refreshed);
                 }
             })
             .await?;
@@ -637,6 +637,20 @@ impl ExternalPlayer for SpotifySink {
             state.playing_key = None;
         });
         self.pause().await
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::external::ExternalDeviceController for SpotifySink {
+    async fn devices(&self) -> Result<Vec<ExternalDevice>, ApiError> {
+        SpotifySink::devices(self).await
+    }
+
+    async fn select_device(&self, device_id: Option<String>) -> Result<(), ApiError> {
+        let sink = self
+            .arc()
+            .ok_or_else(|| ApiError::internal("Spotify sink is no longer available"))?;
+        SpotifySink::select_device(&sink, device_id).await
     }
 }
 

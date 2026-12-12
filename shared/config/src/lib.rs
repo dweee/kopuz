@@ -10,10 +10,10 @@ mod source;
 pub mod store;
 mod ui_prefs;
 pub use edit::{
-    BackgroundEdit, BackgroundKey, CustomThemeOp, DownloadsEdit, DownloadsKey, IntegrationsEdit,
-    IntegrationsKey, LibraryEdit, LibraryKey, LyricsEdit, LyricsKey, PlaybackEdit, PlaybackKey,
-    RadioRegistryOp, SettingKey, SettingsEdit, SpotifyEdit, SpotifyKey, SystemEdit, SystemKey,
-    UiEdit, UiKey, edit_samples,
+    BackgroundEdit, BackgroundKey, CustomThemeOp, DownloadsEdit, DownloadsKey, HubEdit, HubKey,
+    IntegrationsEdit, IntegrationsKey, LibraryEdit, LibraryKey, LyricsEdit, LyricsKey,
+    PlaybackEdit, PlaybackKey, RadioRegistryOp, SettingKey, SettingsEdit, SpotifyEdit, SpotifyKey,
+    SystemEdit, SystemKey, UiEdit, UiKey, edit_samples,
 };
 pub use source::{
     Browser, BrowserEngine, DEFAULT_LOCAL_ID, DEFAULT_LOCAL_NAME, JellyfinServer, MusicServer,
@@ -127,6 +127,8 @@ pub enum AlbumSortField {
     /// When the album's newest track was added.
     RecentlyAdded,
     TrackCount,
+    /// When one of the album's tracks was last played, here or on its server.
+    LastPlayed,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -242,8 +244,9 @@ impl DeviceChangeBehavior {
 
     pub fn from_value_str(value: &str) -> Self {
         match value {
+            "resume" => Self::Resume,
             "pause" => Self::Pause,
-            _ => Self::Resume,
+            _ => Self::default(),
         }
     }
 }
@@ -686,7 +689,8 @@ impl OfflineQuality {
             "192" => Self::Kbps192,
             "256" => Self::Kbps256,
             "320" => Self::Kbps320,
-            _ => Self::Original,
+            "original" => Self::Original,
+            _ => Self::default(),
         }
     }
 }
@@ -849,6 +853,8 @@ pub struct Settings {
     #[serde(flatten)]
     pub spotify: Spotify,
     #[serde(flatten)]
+    pub hub: Hub,
+    #[serde(flatten)]
     pub system: System,
 }
 
@@ -862,6 +868,10 @@ pub struct Playback {
     #[serde(default = "default_crossfade_seconds")]
     #[garde(range(max = 12))]
     pub crossfade_seconds: u8,
+    /// Shape each crossfade to the music: none inside an album, past silence.
+    #[serde(default = "default_smart_crossfade")]
+    #[garde(skip)]
+    pub smart_crossfade: bool,
     #[serde(default)]
     #[garde(skip)]
     pub back_behavior: BackBehavior,
@@ -908,6 +918,7 @@ impl Default for Playback {
         Self {
             volume_scroll_step: default_volume_scroll_step(),
             crossfade_seconds: default_crossfade_seconds(),
+            smart_crossfade: default_smart_crossfade(),
             back_behavior: BackBehavior::RewindThenPrev,
             channel_mode: ChannelMode::Stereo,
             equalizer: EqualizerSettings::default(),
@@ -937,6 +948,7 @@ pub struct Ui {
     #[serde(default)]
     #[garde(skip)]
     pub custom_themes: HashMap<String, CustomTheme>,
+    /// Language code; "auto" follows the system locale and falls back to English.
     #[serde(default = "default_language")]
     #[garde(skip)]
     pub language: String,
@@ -1215,6 +1227,39 @@ impl Default for Spotify {
     }
 }
 
+pub const DEFAULT_HUB_URL: &str = "https://kopuz.moe";
+
+fn default_hub_url() -> String {
+    DEFAULT_HUB_URL.to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, garde::Validate)]
+#[serde(default)]
+pub struct Hub {
+    /// Kopuzer hub gRPC base URL (defaults to `https://kopuz.moe`; override for self-hosted hubs).
+    #[serde(default = "default_hub_url")]
+    #[garde(custom(http_url))]
+    pub hub_url: String,
+    /// Synchronize encrypted library state (favorites, playlists, listens, queue) via the hub.
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub hub_sync_enabled: bool,
+    /// Allow other signed-in Kopuz devices to see and control this installation via the hub.
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub hub_remote_control_enabled: bool,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        Self {
+            hub_url: default_hub_url(),
+            hub_sync_enabled: true,
+            hub_remote_control_enabled: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, garde::Validate)]
 #[serde(default)]
 pub struct System {
@@ -1354,12 +1399,16 @@ fn default_volume_scroll_step() -> f32 {
     0.05
 }
 
+fn default_smart_crossfade() -> bool {
+    true
+}
+
 fn default_crossfade_seconds() -> u8 {
     0
 }
 
 fn default_language() -> String {
-    "en".to_string()
+    "auto".to_string()
 }
 
 /// Slider bound for `lyrics_offset_ms`; also enforced here since config files

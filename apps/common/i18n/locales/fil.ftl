@@ -255,6 +255,7 @@ playlist_name_input = Pangalan ng Playlist
 browser_sign_in_needs_host = Kailangan ng pag-sign in sa browser ng access sa host. Patakbuhin ang command sa ibaba at i-restart ang kopuz.
 browser_playback_needs_host = Tumatakbo ang playback sa isang browser sa host, na hindi pa naaabot ng Flatpak na ito. Patakbuhin ang command sa ibaba at i-restart ang kopuz.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = Media Server
 saved_servers = Mga Naka-save na Server
@@ -301,6 +302,8 @@ time = Oras
 genre = Genre
 plays = Bilang ng Pagpatugtog
 track_count = { $count } na track
+album_count = { $count } album
+artist_count = { $count } artista
 songs = mga kanta
 min = min
 
@@ -619,6 +622,7 @@ sort_field_genre = Genre
 sort_field_album = Album
 sort_field_duration = Tagal
 sort_field_date_added = Petsa ng pagdagdag
+sort_field_last_played = Huling pinatugtog
 sort_field_name = Pangalan
 sort_field_tracks = Mga Track
 sort_field_albums = Mga Album
@@ -757,12 +761,15 @@ prefer_word_synced_lyrics_description = Ask every lyrics provider for word-by-wo
 lyrics_offset_description = Shift the lyrics against the audio, in milliseconds.
 lyrics_offset_auto_description = Shift by the engine's measured output latency, currently { $latency } ms.
 crossfade_description = Overlap the end of one track with the start of the next.
+smart_crossfade = Matalinong crossfade
+smart_crossfade_description = I-play ang mga track ng isang album nang walang fade, at simulan ang fade kung saan natatapos ang musika at hindi pagkatapos ng katahimikan nito.
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
 sample_rate_mode_description = Resample to the system rate, or follow each track's own.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
+language_auto = System default
 
 interface_nav = Navigation
 interface_nav_position = Navigation bar
@@ -851,6 +858,7 @@ job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = Pinalitan ang Queue
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -941,6 +949,13 @@ library_group_unknown = Unknown
 library_columns = Columns
 library_column_plays = Plays
 library_column_format = Format
+library_column_rating = Rating
+rate_stars =
+    { $count ->
+        [one] I-rate ng { $count } star
+       *[other] I-rate ng { $count } star
+    }
+clear_rating = I-clear ang rating
 library_column_quality = Quality
 library_density = Row height
 library_density_description = How much room each row is given.
@@ -1012,7 +1027,6 @@ daemon_newer = Kopuz was updated while it was open. Restart it to finish updatin
 sign_in_with_webview = Sign in within Kopuz
 webview_sign_in_help = Sign-in opens inside Kopuz. Close the sign-in window to cancel.
 
-settings_group_app = App
 settings_group_playback = Pag-playback
 settings_group_services = Mga Serbisyo
 settings_group_theme = Tema
@@ -1032,6 +1046,19 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music
@@ -1200,6 +1227,14 @@ plugin_install = Install
 plugin_update = Update
 plugin_remove = Remove
 plugin_working = Working…
+plugin_integration = Integration
+plugin_integration_hint = Adds an integration rather than a source. Turn it on under Connectivity.
+plugin_set_up = Set up
+plugin_controls_playback = Can play, pause, skip and change what is queued. Only install it if you trust it.
+plugin_reads_library = Can see your library, playlists and favorites. Only install it if you trust it.
+plugin_reads_audio = Can read the audio of your tracks. Only install it if you trust it.
+plugin_keeps_storage = Keeps data of its own. Only install it if you trust it.
+plugin_tab_empty = Nothing here for this track
 library_empty_offline = Nothing is available offline yet
 library_empty_offline_detail = Download songs, or play them while online, to keep them for offline listening.
 
@@ -1215,8 +1250,8 @@ removable_listen_help = Switch to this disc and start listening? It stays availa
 removable_later = Not now
 removable_listen = Listen
 removable_temporary = Temporary — until ejected
-discord_presence_upload_cover = Upload local covers for Discord
-discord_presence_upload_cover_help = When a local song has no cover MusicBrainz or iTunes can find, its embedded art is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
+discord_presence_upload_cover = Upload covers Discord can't reach
+discord_presence_upload_cover_help = When a song has no cover MusicBrainz or iTunes can find, its own art (embedded in a local file, or from your Subsonic server) is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
 discord_presence_listen_button = Show a "Listen on Kopuz" button
 discord_presence_listen_button_help = For songs from a source anyone can play, such as YouTube Music, your Discord card gets a button that starts the song where you are in it, followed by what you have queued. Friends without Kopuz land on its download page.
 listen_link_playing = Playing the shared song
@@ -1226,8 +1261,6 @@ listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
 playlist_imported = Imported { $matched } songs.
 playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
-swiped_play_next = Susunod na tutugtugin ang "{ $title }"
-swiped_add_to_queue = Idinagdag ang "{ $title }" sa queue
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
 output_device = Output device
@@ -1255,6 +1288,7 @@ interface_notifications_track_in_app = Sa app
 interface_notifications_track_desktop = Desktop notification
 player_on_other_display = Player sa kabilang screen
 import_playlist_link = Mag-import ng link ng Spotify playlist
+listening_day = 24 oras
 listening_week = 7 araw
 listening_month = 30 araw
 listening_year = Taon
@@ -1291,4 +1325,215 @@ interface_panel_side = Gilid
 interface_panel_side_description = Sa aling gilid ng pahina ang column ng playlist.
 interface_queue_side = Gilid ng column ng queue at lyrics
 interface_queue_side_description = Sa aling gilid magbubukas ang column ng queue at lyrics.
+artist_info_link = Higit pa tungkol sa artist na ito
+radio_from_server = Mula sa iyong server
+radio_metadata_basis = Hindi pa kilala ng AudioMuse ang mga kantang ito, kaya sinusunod ng radyong ito ang mga tag at Last.fm.
+mix_from_queue = Mix mula sa queue
+sonic_path_start = Simulan dito ang sonic path
+sonic_path_end = Sonic path hanggang dito
+sonic_path_marked = Dito nagsisimula ang sonic path. Piliin ang "Sonic path hanggang dito" sa ibang kanta.
+integration_controls = Plugin controls
+hub_account = Kopuz Account
+hub_account_description = Sign in to sync your library, control playback across devices, and join Jam sessions.
+hub_server_url = Hub server URL
+hub_server_url_description = Use the default Kopuzer hub or point to your own self-hosted instance.
+hub_sync_enabled = Sync library across devices
+hub_remote_control_enabled = Allow remote control
+hub_email = Email
+hub_display_name = Display name
+hub_sign_in = Sign in
+hub_create_account = Create account
+hub_sign_out = Sign out
+hub_signing_in = Signing in…
+hub_continue_with = Continue with { $provider }
+hub_linked_accounts = Linked accounts
+hub_linked_existing_account = Linked to your existing Kopuz account.
+hub_devices = Devices
+hub_this_device = This device
+hub_revoke_device = Revoke
+hub_passkeys = Passkeys
+hub_no_passkeys = No passkeys registered
+hub_no_devices = No devices registered
+hub_switch_to_register = Need an account? Create one
+hub_switch_to_login = Already have an account? Sign in
+
+hub_jam = Jam
+hub_jam_description = Listen together with friends in sync across different music sources.
+hub_jam_start = Start Jam
+hub_jam_join = Join Jam
+hub_jam_leave = Leave Jam
+hub_jam_invite_code = Invite code or link
+hub_jam_copy_invite = Copy invite link
+hub_jam_invite_copied = Jam invite link copied
+hub_jam_members = Listeners
+hub_jam_queue = Jam queue
+hub_jam_add_current = Add current track
+
+hub_sync_now = Sync now
+hub_sync_status_synced = Synced
+hub_sync_status_syncing = Syncing...
+hub_sync_status_pending = { $count } pending
+hub_sync_status_off = Sync disabled
+
+hub_key_title = Encryption key
+hub_key_missing = Sync and remote control stay off on this device until it has your account's encryption key. Create one on your first device, or enter the recovery code from a device that has it.
+hub_key_create = Create new key
+hub_key_import = Use recovery code
+hub_key_code_placeholder = Recovery code
+hub_key_fingerprint = Key { $fingerprint }
+hub_key_show = Show recovery code
+hub_key_hide = Hide recovery code
+hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your synced data, and the hub cannot recover it for you.
+hub_key_copy = Copy
+hub_key_copied = Recovery code copied
+hub_key_needed = Needs encryption key
+
+# Mga command ng Playlist at Sidebar
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Inalis ang { $count } na track sa playlist
+       *[other] Inalis ang { $count } na track sa playlist
+    }
+playlist_track_move_up = Ilipat pataas ang track sa playlist
+playlist_track_move_down = Ilipat pababa ang track sa playlist
+panel_move_up = Ilipat pataas sa sidebar
+panel_move_down = Ilipat pababa sa sidebar
+panel_reset_order = I-reset ang ayos ng sidebar
+panel_order_reset = Na-reset ang ayos ng sidebar
+switch_to_source = Lumipat sa { $source }
+delete_from_disk = Burahin sa Disk
+remove_from_library = Alisin sa Library
+delete_tracks_disk_body =
+    { $count ->
+        [one] Permanenteng mabubura sa disk ang “{ $name }”. Hindi ito mababawi.
+       *[other] Permanenteng mabubura sa disk ang { $count } na track. Hindi ito mababawi.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] Aalisin sa iyong library ang “{ $name }”.
+       *[other] Aalisin sa iyong library ang { $count } na track.
+    }
+album_delete_disk_body = Permanenteng mabubura sa disk ang “{ $name }” at ang mga track nito. Hindi ito mababawi.
+album_delete_cache_body = Aalisin sa cache ang “{ $name }”.
+playlist_delete_local_body = Buburahin ang “{ $name }”. Mananatili sa iyong library ang mga track nito.
+folder_delete_body = Bubura ang folder na “{ $name }”. Mananatili ang mga playlist sa loob nito.
+shortcuts_reassign = Gamitin na lang dito
+
+# Mga shared component
+unmute = I-unmute
+step_down = Bawasan
+step_up = Dagdagan
+seek_position = Posisyon ng pag-playback
+form_discard_title = Itapon ang mga pagbabago?
+form_discard_body = Mawawala ang mga hindi pa nase-save na pagbabago.
+color_invalid = Maglagay ng kulay bilang #rrggbb.
+remove_cover_body = Aalisin ang kasalukuyang larawan.
+radio_live = Live
+radio_connecting = Kumokonekta…
+radio_no_streams = Walang stream ang istasyong ito
+radio_pin = Idagdag sa Napili
+radio_unpin = Alisin sa Napili
+radio_more_streams = Ipakita ang lahat ng { $count } na stream
+radio_fewer_streams = Magpakita ng mas kaunting stream
+column_move_left = Ilipat ang { $column } pakaliwa
+column_move_right = Ilipat ang { $column } pakanan
+
+# Mga page: Home, Library, Playlists, Radio
+reset_home_confirm = Ibabalik ang bawat seksyon ng Home sa dati nitong puwesto at ipapakita ulit ang mga nakatago?
+hero_shorter = Paikliin ang featured album
+hero_taller = Patangkarin ang featured album
+for_you_failed = Hindi ma-load ang mix mo
+source_signed_out_discover = Mag-sign in sa { $source } para mag-browse sa Tuklasin.
+server_playlist_detail = Playlist sa server · { $detail }
+cd_rip_hide = Itago
+cd_rip_runs_on = Tuloy ang pag-rip sa background.
+no_artists_found = Wala pang artist sa library mo
+playlist_tracks_unavailable = Wala pa sa library mo ang mga track na ito
+playlist_tracks_unavailable_detail = Lalabas ang mga ito kapag na-sync na ang library.
+playlist_folder_empty = Walang laman ang folder na ito
+playlist_folder_empty_detail = Ilipat dito ang isang playlist mula sa menu nito.
+radio_no_stations = Walang available na istasyon ngayon
+radio_showing_top = Top { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } napiling istasyon ang nakatago dahil sa search mo
+       *[other] { $count } na napiling istasyon ang nakatago dahil sa search mo
+    }
+
+# Mga page: Settings, Onboarding, Lyrics, Metadata
+settings_locked_count =
+    { $count ->
+        [one] { $count } na setting ang naka-pin sa labas ng app at hindi mababago rito.
+       *[other] { $count } na setting ang naka-pin sa labas ng app at hindi mababago rito.
+    }
+theme_delete_body = Permanenteng mabubura ang “{ $name }”.
+theme_delete_in_use_body = Permanenteng mabubura ang “{ $name }”, at babalik ang Kopuz sa default na tema.
+theme_name_required = Bigyan ng pangalan ang tema bago ito i-save.
+theme_contrast_low = Mahirap basahin ang text sa background na ito (contrast { $ratio }:1, target ang 4.5:1).
+custom_font_overridden = Hindi ginagamit: papalitan ito ng interface font na { $font } sa ilalim ng Interface.
+reduce_animations_overrides_motion = Habang naka-on ito, walang epekto ang Motion setting sa ilalim ng Interface.
+interface_motion_overridden = Naka-on ang Reduce Animations sa ilalim ng Appearance, kaya mananatiling naka-off ang motion.
+interface_font_overrides_file = Ang family na ito ang gagamitin sa halip na custom font file na pinili sa ilalim ng Appearance.
+eq_applies_when_on = I-on ang equalizer para marinig ang mga pagbabagong ito.
+logs_open_failed = Hindi mabuksan ang logs folder: { $error }
+logs_export_failed = Hindi ma-export ang logs: { $error }
+logs_exported = Na-export ang logs.
+plugin_remove_body = Aalisin ang { $name } sa Kopuz. Titigil sa paggana ang mga source at integration na idinagdag nito.
+source_delete_body = Aalisin ang “{ $name }” at ang sign-in nito, at aalis sa library mo ang mga track nito.
+folder_removed = Inalis ang { $folder } sa source na ito.
+radio_registry_removed = Inalis ang { $url }.
+radio_registry_enabled = Naka-on ang { $url }.
+radio_registry_url = Registry URL
+username_required = Ilagay ang username mo.
+password_required = Ilagay ang password mo.
+music_upload_read_failed = Hindi mabasa ang file na iyon: { $error }
+lyrics_load_failed = Hindi ma-load ang lyrics
+lyrics_idle = Lalabas dito ang lyrics kapag may tumutugtog na kanta.
+onboarding_connect_slow = Mas matagal ito kaysa karaniwan. Tingnan ang address, o subukan ulit.
+onboarding_skip_hint = Puwede mong patakbuhin ulit ang setup mula sa Settings, General.
+onboarding_source_removed = Inalis ang { $name }.
+onboarding_ready_no_source = Puwede kang magdagdag ng music anumang oras sa Settings, Library.
+onboarding_ready_title = Tapos na ang setup
+palette_search_failed = Hindi ma-search
+downloads_status = Downloads: { $pending } ang naka-queue, { $failed } ang pumalya
+metadata_batch_progress = Sine-save ang { $done } sa { $total }…
+metadata_batch_saved =
+    { $count ->
+        [one] Na-update ang { $count } na track.
+       *[other] Na-update ang { $count } na track.
+    }
+cover_read_failed = Hindi mabasa ang larawang iyon: { $error }
+more_options = Iba pang opsyon
+folder_name_required = Kailangan ang pangalan ng folder
+playlist_link_required = I-paste ang link ng playlist
+prompt_answer_required = Maglagay ng sagot
+onboarding_connect_slow_no_address = Mas matagal ito kaysa karaniwan. Subukan ulit maya-maya.
+listening_show_stats = Ipakita ang mga estadistika ng pakikinig
+listening_hide_stats = Itago ang mga estadistika ng pakikinig
+
+marketplace = Marketplace
+marketplace_themes = Mga Tema
+marketplace_themes_description = Mag-browse at mag-install ng mga temang ibinahagi ng komunidad.
+marketplace_themes_empty = Wala pang mga tema ng komunidad. Ibahagi ang iyo mula sa Hitsura sa Mga Setting.
+marketplace_themes_unreachable = Hindi maabot ang marketplace ng tema: { $error }
+marketplace_theme_apply = Ilapat
+marketplace_theme_active = Aktibo
+marketplace_theme_open_editor = Buksan ang Editor ng Tema
+theme_share_marketplace = Ibahagi sa Marketplace
+theme_share_author = May-akda
+theme_share_author_placeholder = Iyong pangalan o handle
+theme_share_author_required = Maglagay ng pangalan ng may-akda bago mag-publish.
+theme_share_description = Paglalarawan
+theme_share_description_placeholder = Maikling paglalarawan (opsyonal)
+theme_share_publish = I-publish
+theme_share_published = Na-publish na ang tema sa Marketplace.
+theme_quick_start = Mabilisang Simula
+theme_from_preset = Magsimula sa Preset
+theme_seed_color = Pangunahing Kulay
+theme_generate = Bumuo
+theme_from_image = Mula sa Larawan
+theme_from_cover = Mula sa Tumutugtog
+theme_image_failed = Hindi makuha ang mga kulay mula sa larawang iyon.
+theme_live_preview = Live na Preview
+theme_reset = I-reset
 service_summary_qobuz = Qobuz · FLAC

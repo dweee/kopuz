@@ -50,8 +50,7 @@ pub enum CoverRef {
     None,
 }
 
-/// Typed track identity — replaces the old `Track.path` synthetic-string hack.
-/// Local tracks are a filesystem path; server tracks are a service + item id.
+/// Typed track identity. Local tracks are a filesystem path; server tracks are a service + item id.
 /// The cover reference is a separate `Track.cover` field, NOT part of identity.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum TrackId {
@@ -138,6 +137,9 @@ pub struct Track {
     /// Bits per sample of a lossless stream; 0 for lossy audio or when the source does not say.
     #[serde(default)]
     pub bit_depth: u8,
+    /// Tempo as tagged, in beats per minute; may be rounded, halved or doubled.
+    #[serde(default)]
+    pub bpm: Option<f32>,
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     #[serde(default)]
@@ -339,8 +341,8 @@ impl CoverRef {
             // need, so the sync caches art to disk and the ref carries a path.
             // A plugin's covers are self-contained too: it cannot rely on the
             // host knowing how to sign a URL for a service the host never saw.
-            "ytmusic" | "soundcloud" | "applemusic" | "qobuz" | "nextcloud" | "clippsly"
-            | "smb" | "plugin" => value.map_or(Self::None, Self::parse),
+            "ytmusic" | "soundcloud" | "applemusic" | "spotify" | "qobuz" | "nextcloud"
+            | "clippsly" | "smb" | "cdda" | "plugin" => value.map_or(Self::None, Self::parse),
             _ => Self::None,
         }
     }
@@ -696,6 +698,7 @@ mod tests {
             khz: 0,
             bitrate: 0,
             bit_depth: 0,
+            bpm: None,
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,
@@ -986,6 +989,7 @@ mod counterpart_tests {
             khz: 48,
             bitrate: 128,
             bit_depth: 0,
+            bpm: None,
             track_number: Some(1),
             disc_number: None,
             musicbrainz_release_id: None,

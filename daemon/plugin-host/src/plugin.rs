@@ -217,6 +217,7 @@ impl Plugin {
     pub(crate) async fn instantiate_integration(
         &self,
         server_url: &str,
+        bridge: Option<Arc<dyn crate::Bridge>>,
     ) -> Result<Instance<IntegrationPlugin>, PluginError> {
         if !self.manifest.is_integration() {
             return Err(PluginError::Invalid(format!(
@@ -227,6 +228,9 @@ impl Plugin {
         let component = self.component().await?;
         let runtime = runtime()?;
         let mut store = self.store(runtime, server_url, &[]);
+        if let Some(bridge) = bridge {
+            store.data_mut().bridge_to(bridge);
+        }
         let started = self
             .starting(
                 "instantiating",
@@ -280,9 +284,7 @@ impl Plugin {
             .instantiate(&connection.url, &connection.folders)
             .await
             .map_err(PluginError::into_source_error)?;
-        if let Some(browser) = browser {
-            instance.store.data_mut().allow_sign_in(browser);
-        }
+        instance.store.data_mut().allow_sign_in(browser);
         let guest = self.guest_connection(&connection);
         let login = instance.bindings.kopuz_plugin_source().call_login(
             &mut instance.store,
@@ -323,7 +325,7 @@ mod tests {
     #[tokio::test]
     async fn startup_that_never_finishes_times_out() {
         let manifest = Manifest::parse(
-            "id = \"stuck\"\nname = \"Stuck\"\nversion = \"0.1.0\"\napi = \"0.1\"\n",
+            "id = \"stuck\"\nname = \"Stuck\"\nversion = \"0.1.0\"\napi = \"0.2\"\n",
         )
         .expect("manifest");
         let plugin = Plugin::new(manifest, Code::Native, Origin::Installed);

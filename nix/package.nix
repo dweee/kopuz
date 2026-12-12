@@ -96,11 +96,16 @@ let
     doNotPostBuildInstallCargoBinaries = true;
     dontFixup = true;
     preFixup = "";
-    buildPhaseCargoCommand = ''
+    # crane expands buildPhaseCargoCommand into buildPhase when the derivation is
+    # created, so overriding it afterwards changes nothing (the check still ran
+    # `dx build`). Replace buildPhase itself.
+    buildPhase = ''
+      runHook preBuild
       export CARGO_TARGET_DIR="$PWD/target"
       (cd apps/legacy && tailwindcss -i tailwind.css -o kopuz/assets/tailwind.css --minify)
       cargo clippy --offline --manifest-path apps/legacy/Cargo.toml \
         --workspace --all-targets -- -D warnings
+      runHook postBuild
     '';
     installPhase = "mkdir -p $out; touch $out/passed";
     postInstall = "";

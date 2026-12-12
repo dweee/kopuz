@@ -57,6 +57,7 @@
       });
       checks = nixpkgs.lib.genAttrs systems (system: {
         qobuz = (packagesFor system).qobuzTests;
+        legacy-clippy = (packagesFor system).legacyClippy;
       });
       devShells = nixpkgs.lib.genAttrs systems (
         system:

@@ -86,6 +86,25 @@ let
     # Darwin has no wrapper here; the app is wrapped when assembled below.
     preFixup = if isLinux then withForkWrapper old.preFixup else old.preFixup;
   });
+  # Lint the legacy workspace as the package builds it: the pinned source (its
+  # contract crates are this tree's local paths, with the Qobuz changes), the
+  # vendored dependencies and crane's dependency artifacts. Not --locked, as in
+  # the build: pinning rewrites the app's manifests.
+  legacyClippy = upstreamLegacy.overrideAttrs (old: {
+    pname = "kopuz-legacy-clippy";
+    doInstallCargoArtifacts = false;
+    doNotPostBuildInstallCargoBinaries = true;
+    dontFixup = true;
+    preFixup = "";
+    buildPhaseCargoCommand = ''
+      export CARGO_TARGET_DIR="$PWD/target"
+      (cd apps/legacy && tailwindcss -i tailwind.css -o kopuz/assets/tailwind.css --minify)
+      cargo clippy --offline --manifest-path apps/legacy/Cargo.toml \
+        --workspace --all-targets -- -D warnings
+    '';
+    installPhase = "mkdir -p $out; touch $out/passed";
+    postInstall = "";
+  });
   # The fork's own sources changed behavior in the daemon crates: run their Qobuz
   # tests against the whole tree. CMake build trees retain absolute sandbox paths
   # in inherited Cargo artifacts, so discard the relocated Opus one.
@@ -130,7 +149,7 @@ pkgs.runCommand legacy.name
     ];
     passthru = (legacy.passthru or { }) // {
       qobuzEnabled = true;
-      inherit qobuzTests;
+      inherit qobuzTests legacyClippy;
       buildPackage = legacy;
       inherit (kopuzd) RUSTY_V8_ARCHIVE;
     };

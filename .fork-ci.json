@@ -24,7 +24,8 @@
         "kopuz"
       ],
       "checks": [
-        "qobuz"
+        "qobuz",
+        "legacy-clippy"
       ],
       "tests": [
         [

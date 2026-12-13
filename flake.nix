@@ -1,11 +1,11 @@
 {
   description = "Kopuz with native Qobuz support";
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/db9ff8c1a06325c116c1976da367de27ac81d572";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/6323e7ef1749e28662043132d16d0c6504d69801";
   # A flake input, not fetchFromGitHub + import: evaluation must not need a
   # build, or the release gate's no-build retained-root evaluation fails.
   inputs.crane.url = "github:ipetkov/crane/5b11710bb76ad7a97764dc630775a89d34d8c019";
   inputs.rust-overlay = {
-    url = "github:oxalica/rust-overlay/4e81a34ecf6f8bb19dd28a404b2682af0ae7f6f3";
+    url = "github:oxalica/rust-overlay/620b6d10bec8609fc1978eeab96076a56cbf8221";
     inputs.nixpkgs.follows = "nixpkgs";
   };
   # The legacy Dioxus app is upstream's apps/legacy submodule, which a GitHub

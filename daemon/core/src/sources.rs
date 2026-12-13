@@ -522,7 +522,7 @@ impl SourceService {
 
     /// A source id reserved for local libraries must not be claimed by a
     /// server, or the two namespaces collide.
-    fn validate_server_id(id: &str) -> Result<(), ApiError> {
+    pub(crate) fn validate_server_id(id: &str) -> Result<(), ApiError> {
         if id.is_empty()
             || id == "local"
             || id.starts_with("local:")
@@ -1236,12 +1236,6 @@ impl SourceService {
         if server.user_id.is_none() {
             server.user_id = fallback_user_id;
         }
-        let active = self
-            .snapshot()
-            .await
-            .active
-            .server_id()
-            .is_some_and(|id| id == server_id);
         let token = server.access_token.clone();
         let user = server.user_id.clone();
         let mut saved = config::SavedServer::from_music_server(&server);
@@ -1259,7 +1253,7 @@ impl SourceService {
                 }
                 None => sources.servers.push(saved),
             }
-            if active {
+            if sources.active.server_id() == Some(server_id) {
                 sources.server = Some(live);
             }
         })
@@ -2559,7 +2553,7 @@ mod tests {
             Arc::new(NoLibrary),
             player,
             crate::PlaybackServices::default(),
-            Arc::new(|_| None),
+            Arc::new(|_| Some(crate::session::tests::wav_factory(6))),
         );
         config.attach_session(session.clone());
         let sources =
@@ -2908,12 +2902,19 @@ mod tests {
                 version: 1,
                 queue: vec![track],
                 current_queue_index: 0,
-                progress_secs: 42,
+                progress_secs: 1,
                 ..Default::default()
             })
             .await
             .expect("seed queue");
-        assert_eq!(fixture.sources.session.state().queue.length, 1);
+        let session = &fixture.sources.session;
+        session
+            .player_command(api::PlayerCommand::Play)
+            .await
+            .expect("play");
+        let before =
+            crate::session::tests::wait_committed(&crate::LocalApi::new(session.clone())).await;
+        assert_eq!(before.queue.length, 1);
 
         let attempts = std::sync::atomic::AtomicUsize::new(0);
         request(&fixture, &attempts).await.expect("recovered");
@@ -2929,15 +2930,14 @@ mod tests {
             Some("SAPISID=rotated-cookie")
         );
         assert_eq!(stored.user_id.as_deref(), Some("yt-initial"));
-        let state = fixture.sources.session.state();
+        let state = session.state();
+        assert_eq!(state.phase, api::Phase::Playing);
         assert_eq!(
-            state.queue.length, 1,
-            "rotating YouTube Music cookies must not clear the active queue"
+            state.intent, before.intent,
+            "the same decoder keeps playing"
         );
-        assert!(
-            state.track.is_some(),
-            "rotating YouTube Music cookies must not stop the playing track"
-        );
+        assert_eq!(state.queue, before.queue);
+        assert_eq!(state.track, before.track);
     }
 
     /// Switching to anonymous keeps the old sign-in's row; rotating it would keep that session alive.

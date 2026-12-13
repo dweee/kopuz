@@ -203,6 +203,7 @@ fn parse_track(value: &Value, fallback_album: Option<&Value>, source: &Source) -
             .and_then(|n| n.try_into().ok())
             .unwrap_or(0),
         bitrate: 0,
+        bpm: None,
         track_number: value["track_number"]
             .as_u64()
             .and_then(|n| n.try_into().ok()),
@@ -273,6 +274,10 @@ impl MediaSource for QobuzSource {
             explicit_flags: false,
             watch_history: false,
             complete_play_history: false,
+            ratings: false,
+            artist_info: false,
+            radio_stations: false,
+            sonic_path: false,
             library_actions: super::LibraryActions::NONE,
         }
     }

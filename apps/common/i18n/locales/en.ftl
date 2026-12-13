@@ -301,6 +301,7 @@ playlist_name_required = Playlist name is required
 browser_sign_in_needs_host = Browser sign-in needs access to the host. Run the command below and restart kopuz.
 browser_playback_needs_host = Playback runs in a browser on the host, which this Flatpak cannot reach yet. Run the command below and restart kopuz.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = Media Server
 saved_servers = Saved Servers
@@ -350,6 +351,16 @@ track_count =
     { $count ->
         [one] { $count } track
        *[other] { $count } tracks
+    }
+album_count =
+    { $count ->
+        [one] { $count } album
+       *[other] { $count } albums
+    }
+artist_count =
+    { $count ->
+        [one] { $count } artist
+       *[other] { $count } artists
     }
 songs = songs
 min = min
@@ -677,6 +688,7 @@ sort_field_genre = Genre
 sort_field_album = Album
 sort_field_duration = Duration
 sort_field_date_added = Date added
+sort_field_last_played = Last played
 sort_field_name = Name
 sort_field_tracks = Tracks
 sort_field_albums = Albums
@@ -792,12 +804,15 @@ prefer_word_synced_lyrics_description = Ask every lyrics provider for word-by-wo
 lyrics_offset_description = Shift the lyrics against the audio, in milliseconds.
 lyrics_offset_auto_description = Shift by the engine's measured output latency, currently { $latency } ms.
 crossfade_description = Overlap the end of one track with the start of the next.
+smart_crossfade = Smart crossfade
+smart_crossfade_description = Play an album's tracks without a fade, and start fading where the music ends rather than after its silence.
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
 sample_rate_mode_description = Resample to the system rate, or follow each track's own.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
+language_auto = System default
 
 interface_nav = Navigation
 interface_nav_position = Navigation bar
@@ -886,6 +901,7 @@ job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = Queue replaced
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -976,6 +992,13 @@ library_group_unknown = Unknown
 library_columns = Columns
 library_column_plays = Plays
 library_column_format = Format
+library_column_rating = Rating
+rate_stars =
+    { $count ->
+        [one] Rate { $count } star
+       *[other] Rate { $count } stars
+    }
+clear_rating = Clear rating
 library_column_quality = Quality
 library_density = Row height
 library_density_description = How much room each row is given.
@@ -1047,7 +1070,6 @@ daemon_newer = Kopuz was updated while it was open. Restart it to finish updatin
 sign_in_with_webview = Sign in within Kopuz
 webview_sign_in_help = Sign-in opens inside Kopuz. Close the sign-in window to cancel.
 
-settings_group_app = App
 settings_group_playback = Playback
 settings_group_services = Services
 settings_group_theme = Theme
@@ -1067,6 +1089,19 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music
@@ -1217,7 +1252,7 @@ discover_your_mixes = Your mixes
 discover_never_played = Never played
 discover_forgotten_favorites = Forgotten favorites
 plugins = Plugins
-plugins_description = Plugins add sources to Kopuz. Official ones ship with it and update with it. Community ones come from the marketplace: they run sandboxed, reach only the hosts they list, and install or remove with one click.
+plugins_description = Plugins add sources and integrations to Kopuz. Official ones ship with it and update with it. Community ones come from the marketplace: they run sandboxed, reach only the hosts they list, and install or remove with one click.
 plugins_installed = Installed
 plugins_marketplace = Marketplace
 plugins_marketplace_unreachable = The marketplace could not be reached: { $error }
@@ -1235,6 +1270,14 @@ plugin_install = Install
 plugin_update = Update
 plugin_remove = Remove
 plugin_working = Working…
+plugin_integration = Integration
+plugin_integration_hint = Adds an integration rather than a source. Turn it on under Connectivity.
+plugin_set_up = Set up
+plugin_controls_playback = Can play, pause, skip and change what is queued. Only install it if you trust it.
+plugin_reads_library = Can see your library, playlists and favorites. Only install it if you trust it.
+plugin_reads_audio = Can read the audio of your tracks. Only install it if you trust it.
+plugin_keeps_storage = Keeps data of its own. Only install it if you trust it.
+plugin_tab_empty = Nothing here for this track
 library_empty_offline = Nothing is available offline yet
 library_empty_offline_detail = Download songs, or play them while online, to keep them for offline listening.
 
@@ -1250,8 +1293,8 @@ removable_listen_help = Switch to this disc and start listening? It stays availa
 removable_later = Not now
 removable_listen = Listen
 removable_temporary = Temporary — until ejected
-discord_presence_upload_cover = Upload local covers for Discord
-discord_presence_upload_cover_help = When a local song has no cover MusicBrainz or iTunes can find, its embedded art is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
+discord_presence_upload_cover = Upload covers Discord can't reach
+discord_presence_upload_cover_help = When a song has no cover MusicBrainz or iTunes can find, its own art (embedded in a local file, or from your Subsonic server) is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
 discord_presence_listen_button = Show a "Listen on Kopuz" button
 discord_presence_listen_button_help = For songs from a source anyone can play, such as YouTube Music, your Discord card gets a button that starts the song where you are in it, followed by what you have queued. Friends without Kopuz land on its download page.
 listen_link_playing = Playing the shared song
@@ -1261,8 +1304,6 @@ listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
 playlist_imported = Imported { $matched } songs.
 playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
-swiped_play_next = Playing "{ $title }" next
-swiped_add_to_queue = Added "{ $title }" to the queue
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
 output_device = Output device
@@ -1290,6 +1331,7 @@ interface_notifications_track_in_app = In the app
 interface_notifications_track_desktop = Desktop notification
 player_on_other_display = Player on the other display
 import_playlist_link = Import a Spotify playlist link
+listening_day = 24 hours
 listening_week = 7 days
 listening_month = 30 days
 listening_year = Year
@@ -1326,4 +1368,215 @@ interface_panel_side = Side
 interface_panel_side_description = Which side of the page the playlists column sits on.
 interface_queue_side = Queue and lyrics column side
 interface_queue_side_description = Which side of the page the docked queue and lyrics column opens on.
+artist_info_link = More about this artist
+radio_from_server = From your server
+radio_metadata_basis = AudioMuse doesn't know these songs yet, so this radio follows tags and Last.fm instead.
+mix_from_queue = Mix from queue
+sonic_path_start = Start sonic path here
+sonic_path_end = Sonic path to here
+sonic_path_marked = Sonic path starts here. Pick "Sonic path to here" on another song.
+integration_controls = Plugin controls
+hub_account = Kopuz Account
+hub_account_description = Sign in to sync your library, control playback across devices, and join Jam sessions.
+hub_server_url = Hub server URL
+hub_server_url_description = Use the default Kopuzer hub or point to your own self-hosted instance.
+hub_sync_enabled = Sync library across devices
+hub_remote_control_enabled = Allow remote control
+hub_email = Email
+hub_display_name = Display name
+hub_sign_in = Sign in
+hub_create_account = Create account
+hub_sign_out = Sign out
+hub_signing_in = Signing in…
+hub_continue_with = Continue with { $provider }
+hub_linked_accounts = Linked accounts
+hub_linked_existing_account = Linked to your existing Kopuz account.
+hub_devices = Devices
+hub_this_device = This device
+hub_revoke_device = Revoke
+hub_passkeys = Passkeys
+hub_no_passkeys = No passkeys registered
+hub_no_devices = No devices registered
+hub_switch_to_register = Need an account? Create one
+hub_switch_to_login = Already have an account? Sign in
+
+hub_jam = Jam
+hub_jam_description = Listen together with friends in sync across different music sources.
+hub_jam_start = Start Jam
+hub_jam_join = Join Jam
+hub_jam_leave = Leave Jam
+hub_jam_invite_code = Invite code or link
+hub_jam_copy_invite = Copy invite link
+hub_jam_invite_copied = Jam invite link copied
+hub_jam_members = Listeners
+hub_jam_queue = Jam queue
+hub_jam_add_current = Add current track
+
+hub_sync_now = Sync now
+hub_sync_status_synced = Synced
+hub_sync_status_syncing = Syncing...
+hub_sync_status_pending = { $count } pending
+hub_sync_status_off = Sync disabled
+
+hub_key_title = Encryption key
+hub_key_missing = Sync and remote control stay off on this device until it has your account's encryption key. Create one on your first device, or enter the recovery code from a device that has it.
+hub_key_create = Create new key
+hub_key_import = Use recovery code
+hub_key_code_placeholder = Recovery code
+hub_key_fingerprint = Key { $fingerprint }
+hub_key_show = Show recovery code
+hub_key_hide = Hide recovery code
+hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your synced data, and the hub cannot recover it for you.
+hub_key_copy = Copy
+hub_key_copied = Recovery code copied
+hub_key_needed = Needs encryption key
+
+# Playlist & Sidebar commands
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Removed { $count } track from the playlist
+       *[other] Removed { $count } tracks from the playlist
+    }
+playlist_track_move_up = Move track up in playlist
+playlist_track_move_down = Move track down in playlist
+panel_move_up = Move up in sidebar
+panel_move_down = Move down in sidebar
+panel_reset_order = Reset sidebar order
+panel_order_reset = Sidebar order reset
+switch_to_source = Switch to { $source }
+delete_from_disk = Delete from Disk
+remove_from_library = Remove from Library
+delete_tracks_disk_body =
+    { $count ->
+        [one] “{ $name }” will be deleted from disk. This can't be undone.
+       *[other] { $count } tracks will be deleted from disk. This can't be undone.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] “{ $name }” will be removed from your library.
+       *[other] { $count } tracks will be removed from your library.
+    }
+album_delete_disk_body = “{ $name }” and its tracks will be deleted from disk. This can't be undone.
+album_delete_cache_body = “{ $name }” will be removed from the cache.
+playlist_delete_local_body = “{ $name }” will be deleted. Its tracks stay in your library.
+folder_delete_body = The folder “{ $name }” will be deleted. The playlists in it are kept.
+shortcuts_reassign = Use it here instead
+
+# Shared components
+unmute = Unmute
+step_down = Decrease
+step_up = Increase
+seek_position = Playback position
+form_discard_title = Discard your changes?
+form_discard_body = Your unsaved changes will be lost.
+color_invalid = Enter a colour as #rrggbb.
+remove_cover_body = The current picture will be removed.
+radio_live = Live
+radio_connecting = Connecting…
+radio_no_streams = This station has no streams
+radio_pin = Add to Selected
+radio_unpin = Remove from Selected
+radio_more_streams = Show all { $count } streams
+radio_fewer_streams = Show fewer streams
+column_move_left = Move { $column } left
+column_move_right = Move { $column } right
+
+# Pages: home, library, playlists, radio
+reset_home_confirm = Put every Home section back in its place and show the hidden ones again?
+hero_shorter = Make the featured album shorter
+hero_taller = Make the featured album taller
+for_you_failed = Couldn't load your mix
+source_signed_out_discover = Sign in to { $source } to browse Discover.
+server_playlist_detail = Server playlist · { $detail }
+cd_rip_hide = Hide
+cd_rip_runs_on = Ripping continues in the background.
+no_artists_found = No artists in your library yet
+playlist_tracks_unavailable = These tracks aren't in your library yet
+playlist_tracks_unavailable_detail = They appear once the library has synced.
+playlist_folder_empty = This folder is empty
+playlist_folder_empty_detail = Move a playlist here from its menu.
+radio_no_stations = No stations available right now
+radio_showing_top = Top { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } selected station hidden by your search
+       *[other] { $count } selected stations hidden by your search
+    }
+
+# Pages: settings, onboarding, lyrics, metadata
+settings_locked_count =
+    { $count ->
+        [one] { $count } setting is pinned outside the app and can't be changed here.
+       *[other] { $count } settings are pinned outside the app and can't be changed here.
+    }
+theme_delete_body = “{ $name }” is deleted for good.
+theme_delete_in_use_body = “{ $name }” is deleted for good, and Kopuz switches back to the default theme.
+theme_name_required = Give the theme a name before saving it.
+theme_contrast_low = Text is hard to read on this background (contrast { $ratio }:1, aim for 4.5:1).
+custom_font_overridden = Not in use: the interface font { $font } under Interface takes its place.
+reduce_animations_overrides_motion = While this is on, the Motion setting under Interface has no effect.
+interface_motion_overridden = Reduce Animations is on under Appearance, so motion stays off.
+interface_font_overrides_file = This family is used instead of the custom font file chosen under Appearance.
+eq_applies_when_on = Turn the equalizer on to hear these changes.
+logs_open_failed = Couldn't open the logs folder: { $error }
+logs_export_failed = Couldn't export the logs: { $error }
+logs_exported = Logs exported.
+plugin_remove_body = { $name } is removed from Kopuz. The sources and integrations it added stop working.
+source_delete_body = “{ $name }” and its sign-in are removed, and its tracks leave your library.
+folder_removed = Removed { $folder } from this source.
+radio_registry_removed = Removed { $url }.
+radio_registry_enabled = { $url } is on.
+radio_registry_url = Registry URL
+username_required = Enter your username.
+password_required = Enter your password.
+music_upload_read_failed = Couldn't read that file: { $error }
+lyrics_load_failed = Couldn't load the lyrics
+lyrics_idle = Lyrics show here when a song is playing.
+onboarding_connect_slow = This is taking longer than usual. Check the address, or try again.
+onboarding_skip_hint = You can run setup again from Settings, General.
+onboarding_source_removed = Removed { $name }.
+onboarding_ready_no_source = You can add music any time from Settings, Library.
+onboarding_ready_title = Setup complete
+palette_search_failed = Couldn't search
+downloads_status = Downloads: { $pending } queued, { $failed } failed
+metadata_batch_progress = Saving { $done } of { $total }…
+metadata_batch_saved =
+    { $count ->
+        [one] Updated { $count } track.
+       *[other] Updated { $count } tracks.
+    }
+cover_read_failed = Couldn't read that image: { $error }
+more_options = More options
+folder_name_required = Folder name is required
+playlist_link_required = Paste a playlist link
+prompt_answer_required = Enter an answer
+onboarding_connect_slow_no_address = This is taking longer than usual. Try again in a moment.
+listening_show_stats = Show listening stats
+listening_hide_stats = Hide listening stats
+
+marketplace = Marketplace
+marketplace_themes = Themes
+marketplace_themes_description = Browse and install themes shared by the community.
+marketplace_themes_empty = No community themes listed yet. Share yours from Appearance in Settings.
+marketplace_themes_unreachable = Could not reach the theme marketplace: { $error }
+marketplace_theme_apply = Apply
+marketplace_theme_active = Active
+marketplace_theme_open_editor = Open Theme Editor
+theme_share_marketplace = Share to Marketplace
+theme_share_author = Author
+theme_share_author_placeholder = Your name or handle
+theme_share_author_required = Enter an author name before publishing.
+theme_share_description = Description
+theme_share_description_placeholder = Short description (optional)
+theme_share_publish = Publish
+theme_share_published = Theme published to the Marketplace.
+theme_quick_start = Quick Start
+theme_from_preset = Start from Preset
+theme_seed_color = Seed Color
+theme_generate = Generate
+theme_from_image = From Image
+theme_from_cover = From Playing Track
+theme_image_failed = Could not extract colours from that image.
+theme_live_preview = Live Preview
+theme_reset = Reset
 service_summary_qobuz = Qobuz · FLAC

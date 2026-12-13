@@ -11,7 +11,7 @@ use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxView, WasiView};
 use crate::bindings::kopuz::plugin::{browser, decryption, details, http, log, tcp};
 use crate::manifest::Permissions;
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 const MAX_BODY_BYTES: usize = 512 * 1024 * 1024;
 
@@ -22,10 +22,22 @@ const MAX_MEMORY_BYTES: usize = 1280 * 1024 * 1024;
 
 const MAX_CONNECTIONS: usize = 8;
 
+/// Background requests a plugin may have at once, answered or not.
+const MAX_BACKGROUND: usize = 8;
+
+/// An answer held between calls lives outside the plugin's memory limit, so
+/// it is kept far smaller than one `send` reads during its call.
+const MAX_BACKGROUND_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+/// A background request outlives any call, so its own timeout is bounded.
+const MAX_BACKGROUND_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+type HttpAnswer = Result<http::Response, http::HttpError>;
+
 const MAX_READ_BYTES: usize = 64 * 1024;
 
 /// How long the person has to finish a sign-in in their browser.
-const SIGN_IN_LIMIT: Duration = Duration::from_secs(5 * 60);
+pub(crate) const SIGN_IN_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// Opens a URL in the person's browser.
 pub type Opener = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
@@ -52,12 +64,17 @@ pub(crate) struct State {
     client: Option<reqwest::Client>,
     /// Bit depths the running call reported, by item id; the session takes them once it returns.
     pub(crate) bit_depths: HashMap<String, u8>,
+    /// Tempos the running call reported, by item id; taken like `bit_depths`.
+    pub(crate) bpms: HashMap<String, f32>,
     /// Decryptions the running call reported, by stream URL; taken like `bit_depths`.
     pub(crate) decryptions: HashMap<String, Decryption>,
     connections: HashMap<u32, tokio::net::TcpStream>,
     next_connection: u32,
-    /// Set only for `login`.
+    background: Background,
+    /// Set only while a call that may sign in runs.
     opener: Option<Opener>,
+    /// Set only for an integration the host runs.
+    bridge: Option<std::sync::Arc<dyn crate::Bridge>>,
 }
 
 impl State {
@@ -92,15 +109,66 @@ impl State {
             server_host,
             client,
             bit_depths: HashMap::new(),
+            bpms: HashMap::new(),
             decryptions: HashMap::new(),
             connections: HashMap::new(),
             next_connection: 0,
+            background: Background::default(),
             opener: None,
+            bridge: None,
         }
     }
 
-    pub(crate) fn allow_sign_in(&mut self, opener: Opener) {
-        self.opener = Some(opener);
+    pub(crate) fn allow_sign_in(&mut self, opener: Option<Opener>) {
+        self.opener = opener;
+    }
+
+    pub(crate) fn bridge_to(&mut self, bridge: std::sync::Arc<dyn crate::Bridge>) {
+        self.bridge = Some(bridge);
+    }
+
+    /// The bridge, if the manifest lets this plugin read the library.
+    fn library(&self) -> Result<std::sync::Arc<dyn crate::Bridge>, String> {
+        if !self.permissions.reads_library() {
+            tracing::warn!(plugin = %self.plugin_id, "plugin library read refused: its manifest does not ask for it");
+            return Err("the plugin's manifest does not ask to read the library".into());
+        }
+        self.bridge
+            .clone()
+            .ok_or_else(|| "the library cannot be read from here".into())
+    }
+
+    /// The bridge, if the manifest lets this plugin read audio.
+    fn audio(&self) -> Result<std::sync::Arc<dyn crate::Bridge>, String> {
+        if !self.permissions.reads_audio() {
+            tracing::warn!(plugin = %self.plugin_id, "plugin audio read refused: its manifest does not ask for it");
+            return Err("the plugin's manifest does not ask to read audio".into());
+        }
+        self.bridge
+            .clone()
+            .ok_or_else(|| "audio cannot be read from here".into())
+    }
+
+    /// The bridge, if the manifest lets this plugin keep a store.
+    fn storage(&self) -> Result<std::sync::Arc<dyn crate::Bridge>, String> {
+        if !self.permissions.keeps_storage() {
+            tracing::warn!(plugin = %self.plugin_id, "plugin storage refused: its manifest does not ask for it");
+            return Err("the plugin's manifest does not ask to keep a store".into());
+        }
+        self.bridge
+            .clone()
+            .ok_or_else(|| "a store cannot be kept from here".into())
+    }
+
+    /// The bridge, if the manifest lets this plugin control playback.
+    fn playback(&self) -> Result<&std::sync::Arc<dyn crate::Bridge>, String> {
+        if !self.permissions.controls_playback() {
+            tracing::warn!(plugin = %self.plugin_id, "plugin playback control refused: its manifest does not ask for it");
+            return Err("the plugin's manifest does not ask to control playback".into());
+        }
+        self.bridge
+            .as_ref()
+            .ok_or_else(|| "playback cannot be controlled from here".into())
     }
 
     fn reaches(&self, host: &str) -> bool {
@@ -150,17 +218,20 @@ fn client_for(
         .ok()
 }
 
+fn normalize_host(host: &str) -> String {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+}
+
 /// A host written as an address skips the lookup [`Gate`] filters, so it is
 /// held to the same rule here: on this machine or its network, only the
 /// configured server.
 fn local_literal(host: &str, server_host: Option<&str>) -> bool {
-    let normal = host.trim_end_matches('.').to_ascii_lowercase();
-    normal
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .parse::<std::net::IpAddr>()
-        .is_ok_and(local)
-        && server_host != Some(normal.as_str())
+    let normal = normalize_host(host);
+    normal.parse::<std::net::IpAddr>().is_ok_and(local)
+        && server_host.map(normalize_host).as_deref() != Some(normal.as_str())
 }
 
 /// Allowed names are checked before the lookup; this checks where they lead.
@@ -215,11 +286,15 @@ fn host_of(url: &str) -> Option<String> {
     reqwest::Url::parse(url)
         .ok()?
         .host_str()
-        .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
+        .map(normalize_host)
 }
 
-impl http::Host for State {
-    async fn send(&mut self, request: http::Request) -> Result<http::Response, http::HttpError> {
+impl State {
+    /// `request` as the host sends it, with its host, or why it may not go out.
+    fn prepare(
+        &self,
+        request: http::Request,
+    ) -> Result<(reqwest::RequestBuilder, String), http::HttpError> {
         let url = reqwest::Url::parse(&request.url)
             .map_err(|error| http::HttpError::Other(format!("invalid URL: {error}")))?;
         if !matches!(url.scheme(), "http" | "https") {
@@ -252,33 +327,110 @@ impl http::Host for State {
         if let Some(body) = request.body {
             builder = builder.body(body);
         }
-        let mut response = builder.send().await.map_err(|error| {
-            tracing::debug!(plugin = %self.plugin_id, %host, error = %format!("{error:#}"), "plugin request failed");
+        Ok((builder, host))
+    }
+}
+
+/// Sends `builder` and reads the whole answer.
+async fn fetch(
+    builder: reqwest::RequestBuilder,
+    plugin_id: Arc<str>,
+    host: String,
+    max_body: usize,
+) -> HttpAnswer {
+    let mut response = builder.send().await.map_err(|error| {
+            tracing::debug!(plugin = %plugin_id, %host, error = %format!("{error:#}"), "plugin request failed");
             request_error(error)
         })?;
 
-        let status = response.status().as_u16();
-        let headers = response
-            .headers()
-            .iter()
-            .filter_map(|(name, value)| {
-                Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))
-            })
-            .collect();
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(request_error)? {
-            if body.len() + chunk.len() > MAX_BODY_BYTES {
-                return Err(http::HttpError::Other(
-                    "the response body is too large".to_string(),
-                ));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(http::Response {
-            status,
-            headers,
-            body,
+    let status = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))
         })
+        .collect();
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(request_error)? {
+        if body.len() + chunk.len() > max_body {
+            return Err(http::HttpError::Other(
+                "the response body is too large".to_string(),
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(http::Response {
+        status,
+        headers,
+        body,
+    })
+}
+
+impl http::Host for State {
+    async fn send(&mut self, request: http::Request) -> HttpAnswer {
+        let (builder, host) = self.prepare(request)?;
+        fetch(builder, Arc::clone(&self.plugin_id), host, MAX_BODY_BYTES).await
+    }
+
+    async fn start(&mut self, request: http::Request) -> Result<u64, http::HttpError> {
+        let timeout = timeout_of(request.timeout_ms).min(MAX_BACKGROUND_TIMEOUT);
+        if self.background.tasks.len() >= MAX_BACKGROUND {
+            return Err(http::HttpError::Other(format!(
+                "at most {MAX_BACKGROUND} background requests at a time"
+            )));
+        }
+        let (builder, host) = self.prepare(request)?;
+        // Builder timeouts override: the later one set wins.
+        let builder = builder.timeout(timeout);
+
+        let id = self.background.next;
+        self.background.next += 1;
+        let plugin_id = Arc::clone(&self.plugin_id);
+        let task = tokio::spawn(fetch(builder, plugin_id, host, MAX_BACKGROUND_BODY_BYTES));
+        self.background.tasks.insert(id, task);
+        Ok(id)
+    }
+
+    async fn collect(&mut self, id: u64) -> Option<HttpAnswer> {
+        let Some(task) = self.background.tasks.get(&id) else {
+            return Some(Err(http::HttpError::Other(format!(
+                "no background request {id}"
+            ))));
+        };
+        if !task.is_finished() {
+            return None;
+        }
+
+        let task = self.background.tasks.remove(&id)?;
+        let answer = task.await.unwrap_or_else(|error| {
+            Err(http::HttpError::Other(format!(
+                "the request stopped: {error}"
+            )))
+        });
+        Some(answer)
+    }
+
+    async fn discard(&mut self, id: u64) {
+        if let Some(task) = self.background.tasks.remove(&id) {
+            task.abort();
+        }
+    }
+}
+
+/// Requests a plugin started and has not collected; dropped with its
+/// instance, which stops those still running.
+#[derive(Default)]
+struct Background {
+    tasks: HashMap<u64, tokio::task::JoinHandle<HttpAnswer>>,
+    next: u64,
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        for task in self.tasks.values() {
+            task.abort();
+        }
     }
 }
 
@@ -307,6 +459,7 @@ impl log::Host for State {
 
 /// More than any one library holds, so a plugin cannot grow the host's memory without bound.
 const MAX_BIT_DEPTHS: usize = 1_000_000;
+const MAX_BPMS: usize = 1_000_000;
 
 impl details::Host for State {
     async fn bit_depth(&mut self, item_id: String, bits: u8) {
@@ -314,7 +467,16 @@ impl details::Host for State {
             self.bit_depths.insert(item_id, bits);
         }
     }
+
+    async fn bpm(&mut self, item_id: String, bpm: f32) {
+        if bpm.is_finite() && bpm > 0.0 && self.bpms.len() < MAX_BPMS {
+            self.bpms.insert(item_id, bpm);
+        }
+    }
 }
+
+const MAX_DECRYPTIONS: usize = 256;
+const MAX_DECRYPTION_URL_BYTES: usize = 8192;
 
 impl decryption::Host for State {
     async fn aes_ctr(&mut self, url: String, key: Vec<u8>, iv: Vec<u8>, skip: u32) {
@@ -322,6 +484,9 @@ impl decryption::Host for State {
             tracing::warn!(plugin = %self.plugin_id, "plugin stream key ignored: a key and an IV are 16 bytes each");
             return;
         };
+        if url.len() > MAX_DECRYPTION_URL_BYTES || self.decryptions.len() >= MAX_DECRYPTIONS {
+            return;
+        }
         self.decryptions.insert(url, Decryption { key, iv, skip });
     }
 }
@@ -333,7 +498,7 @@ impl tcp::Host for State {
         port: u16,
         timeout_ms: Option<u32>,
     ) -> Result<u32, tcp::TcpError> {
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let host = normalize_host(&host);
         if !self.reaches(&host) {
             tracing::warn!(plugin = %self.plugin_id, %host, "plugin connection to an undeclared host refused");
             return Err(tcp::TcpError::Denied(format!(
@@ -511,6 +676,136 @@ async fn redirected(listener: &tokio::net::TcpListener, path: &str) -> std::io::
 
 impl crate::bindings::kopuz::plugin::types::Host for State {}
 
+impl crate::integration_bindings::kopuz::plugin::library::Host for State {
+    async fn search(
+        &mut self,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<crate::wit::library::Track>, String> {
+        self.library()?
+            .search(query, limit.min(crate::MAX_PAGE))
+            .await
+    }
+
+    async fn tracks(
+        &mut self,
+        keys: Vec<String>,
+    ) -> Result<Vec<crate::wit::library::Track>, String> {
+        if keys.len() > crate::MAX_PAGE as usize {
+            return Err(format!("at most {} keys a call", crate::MAX_PAGE));
+        }
+        self.library()?.tracks(keys).await
+    }
+
+    async fn album_tracks(
+        &mut self,
+        album_id: String,
+    ) -> Result<Vec<crate::wit::library::Track>, String> {
+        self.library()?.album_tracks(album_id).await
+    }
+
+    async fn artist_tracks(
+        &mut self,
+        artist_key: String,
+    ) -> Result<Vec<crate::wit::library::Track>, String> {
+        self.library()?.artist_tracks(artist_key).await
+    }
+
+    async fn tracks_page(
+        &mut self,
+        offset: u32,
+        limit: u32,
+    ) -> Result<crate::wit::library::TrackPage, String> {
+        self.library()?
+            .tracks_page(offset, limit.min(crate::MAX_PAGE))
+            .await
+    }
+
+    async fn playlists(&mut self) -> Result<Vec<crate::wit::library::Playlist>, String> {
+        self.library()?.playlists().await
+    }
+
+    async fn favorites(&mut self) -> Result<Vec<String>, String> {
+        self.library()?.favorites().await
+    }
+
+    async fn tempos(&mut self, keys: Vec<String>) -> Result<Vec<Option<f32>>, String> {
+        if keys.len() > crate::MAX_PAGE as usize {
+            return Err(format!("at most {} keys a call", crate::MAX_PAGE));
+        }
+        self.library()?.tempos(keys).await
+    }
+}
+
+// The plan types are records only; there is nothing to call.
+impl crate::integration_bindings::kopuz::plugin::transitions::Host for State {}
+
+impl crate::integration_bindings::kopuz::plugin::audio::Host for State {
+    async fn excerpt(
+        &mut self,
+        key: String,
+        end: crate::wit::audio::End,
+        seconds: f32,
+    ) -> Result<crate::wit::audio::Clip, String> {
+        let bridge = self.audio()?;
+        // A NaN passes any clamp.
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return Err("an excerpt has to last a positive number of seconds".into());
+        }
+        bridge
+            .excerpt(key, end, seconds.min(crate::MAX_EXCERPT_SECONDS))
+            .await
+    }
+}
+
+impl crate::integration_bindings::kopuz::plugin::storage::Host for State {
+    async fn get(&mut self, key: String) -> Result<Option<Vec<u8>>, String> {
+        self.storage()?
+            .store_get(self.plugin_id.to_string(), key)
+            .await
+    }
+
+    async fn put(&mut self, key: String, value: Vec<u8>) -> Result<(), String> {
+        self.storage()?
+            .store_put(self.plugin_id.to_string(), key, value)
+            .await
+    }
+
+    async fn remove(&mut self, key: String) -> Result<(), String> {
+        self.storage()?
+            .store_remove(self.plugin_id.to_string(), key)
+            .await
+    }
+
+    async fn trim(&mut self, keep: u32) -> Result<(), String> {
+        self.storage()?
+            .store_trim(self.plugin_id.to_string(), keep)
+            .await
+    }
+}
+
+impl crate::integration_bindings::kopuz::plugin::playback::Host for State {
+    async fn control(&mut self, command: crate::wit::playback::Command) -> Result<(), String> {
+        let bridge = std::sync::Arc::clone(self.playback()?);
+        // A volume that is not a number passes any clamp and would be stored as the volume.
+        if let crate::wit::playback::Command::Volume(volume) = command
+            && !volume.is_finite()
+        {
+            return Err("a volume has to be a number".into());
+        }
+        bridge.control(command).await
+    }
+
+    async fn queue(
+        &mut self,
+        keys: Vec<String>,
+        mode: crate::wit::playback::QueueMode,
+    ) -> Result<(), String> {
+        let bridge = std::sync::Arc::clone(self.playback()?);
+        bridge.queue(keys, mode).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,7 +917,7 @@ mod tests {
         ));
 
         // Stands in for the browser: asks for a favicon, then follows the redirect.
-        state.allow_sign_in(Arc::new(|opened| {
+        state.allow_sign_in(Some(Arc::new(|opened| {
             assert_eq!(opened, "https://accounts.example/authorize?state=1");
             tokio::spawn(async {
                 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -637,7 +932,7 @@ mod tests {
                 }
             });
             Ok(())
-        }));
+        })));
         assert!(matches!(
             state
                 .sign_in(
@@ -652,6 +947,154 @@ mod tests {
             state.sign_in(url.into(), 18898, "/login".into()).await.ok(),
             Some("/login?code=abc&state=1".to_string())
         );
+    }
+
+    /// A server on this machine that answers its one request with 204 once
+    /// `release` fires.
+    async fn held_server() -> (u16, tokio::sync::oneshot::Sender<()>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let (release, held) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await;
+            let _ = held.await;
+            let answer = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n";
+            stream.write_all(answer).await.expect("write");
+        });
+        (port, release)
+    }
+
+    fn get(url: String) -> http::Request {
+        http::Request {
+            method: "GET".into(),
+            url,
+            headers: Vec::new(),
+            body: None,
+            timeout_ms: Some(5000),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_background_request_is_collected_once_it_is_answered() {
+        use http::Host as _;
+        let (port, release) = held_server().await;
+        let url = format!("http://127.0.0.1:{port}/slow");
+        let mut state = state(&["$server"], &url);
+
+        let id = state
+            .start(get(url))
+            .await
+            .expect("the server may be reached");
+        assert!(state.collect(id).await.is_none(), "still running");
+
+        release.send(()).expect("the server waits");
+        let answer = loop {
+            if let Some(answer) = state.collect(id).await {
+                break answer;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert_eq!(answer.expect("answered").status, 204);
+        assert!(matches!(
+            state.collect(id).await,
+            Some(Err(http::HttpError::Other(_)))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_background_request_is_held_to_the_manifest_and_a_limit() {
+        use http::Host as _;
+        let mut state = state(&["$server"], "http://127.0.0.1:9");
+        assert!(matches!(
+            state.start(get("https://evil.example/".into())).await,
+            Err(http::HttpError::Denied(_))
+        ));
+
+        let mut held = Vec::new();
+        for _ in 0..MAX_BACKGROUND {
+            let (port, release) = held_server().await;
+            let url = format!("http://127.0.0.1:{port}/");
+            state.start(get(url)).await.expect("under the limit");
+            held.push(release);
+        }
+        assert!(matches!(
+            state.start(get("http://127.0.0.1:9/".into())).await,
+            Err(http::HttpError::Other(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_background_answer_past_its_cap_is_refused() {
+        use http::Host as _;
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await;
+            let length = MAX_BACKGROUND_BODY_BYTES + 1;
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&vec![0; length]).await;
+        });
+        let url = format!("http://127.0.0.1:{port}/big");
+        let mut state = state(&["$server"], &url);
+
+        let id = state
+            .start(get(url))
+            .await
+            .expect("the server may be reached");
+        let answer = loop {
+            if let Some(answer) = state.collect(id).await {
+                break answer;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert!(
+            matches!(answer, Err(http::HttpError::Other(_))),
+            "{:?}",
+            answer.map(|r| r.status)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_discarded_request_gives_its_place_back() {
+        use http::Host as _;
+        let mut state = state(&["$server"], "http://127.0.0.1:9");
+        let mut held = Vec::new();
+        let mut ids = Vec::new();
+        for _ in 0..MAX_BACKGROUND {
+            let (port, release) = held_server().await;
+            ids.push(
+                state
+                    .start(get(format!("http://127.0.0.1:{port}/")))
+                    .await
+                    .expect("under the limit"),
+            );
+            held.push(release);
+        }
+
+        state.discard(ids[0]).await;
+        let (port, release) = held_server().await;
+        held.push(release);
+        assert!(
+            state
+                .start(get(format!("http://127.0.0.1:{port}/")))
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            state.collect(ids[0]).await,
+            Some(Err(http::HttpError::Other(_)))
+        ));
     }
 
     #[tokio::test]

@@ -7,8 +7,8 @@ use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator, IntoStaticStr};
 
 use crate::{
     BackBehavior, Background, ChannelMode, CustomTheme, DeviceChangeBehavior, DownloaderOptions,
-    Downloads, EqualizerSettings, FetchStrategy, Integrations, Library, Lyrics, OfflineQuality,
-    Playback, PlayerBarPosition, RegistryEntry, ReplayGainSettings, SampleRateMode,
+    Downloads, EqualizerSettings, FetchStrategy, Hub, Integrations, Library, Lyrics,
+    OfflineQuality, Playback, PlayerBarPosition, RegistryEntry, ReplayGainSettings, SampleRateMode,
     SavedLocalSource, Settings, SettingsLayout, Spotify, StreamQuality, System, TitlebarMode, Ui,
     UiStyle,
 };
@@ -19,6 +19,7 @@ use crate::{
 pub enum PlaybackEdit {
     VolumeScrollStep(f32),
     CrossfadeSeconds(u8),
+    SmartCrossfade(bool),
     BackBehavior(BackBehavior),
     ChannelMode(ChannelMode),
     Equalizer(EqualizerSettings),
@@ -140,6 +141,15 @@ pub enum SpotifyEdit {
 }
 
 #[derive(Debug, Clone, PartialEq, EnumDiscriminants)]
+#[strum_discriminants(name(HubKey), derive(Hash, IntoStaticStr, EnumIter))]
+#[strum_discriminants(strum(serialize_all = "snake_case"))]
+pub enum HubEdit {
+    HubUrl(String),
+    HubSyncEnabled(bool),
+    HubRemoteControlEnabled(bool),
+}
+
+#[derive(Debug, Clone, PartialEq, EnumDiscriminants)]
 #[strum_discriminants(name(SystemKey), derive(Hash, IntoStaticStr, EnumIter))]
 #[strum_discriminants(strum(serialize_all = "snake_case"))]
 pub enum SystemEdit {
@@ -161,6 +171,7 @@ pub enum SettingsEdit {
     Integrations(IntegrationsEdit),
     Downloads(DownloadsEdit),
     Spotify(SpotifyEdit),
+    Hub(HubEdit),
     System(SystemEdit),
 }
 
@@ -175,6 +186,7 @@ pub enum SettingKey {
     Integrations(IntegrationsKey),
     Downloads(DownloadsKey),
     Spotify(SpotifyKey),
+    Hub(HubKey),
     System(SystemKey),
 }
 
@@ -190,6 +202,7 @@ impl SettingKey {
             Self::Integrations(key) => key.into(),
             Self::Downloads(key) => key.into(),
             Self::Spotify(key) => key.into(),
+            Self::Hub(key) => key.into(),
             Self::System(key) => key.into(),
         }
     }
@@ -204,6 +217,7 @@ impl SettingKey {
             SettingsEdit::Integrations(edit) => Self::Integrations(edit.into()),
             SettingsEdit::Downloads(edit) => Self::Downloads(edit.into()),
             SettingsEdit::Spotify(edit) => Self::Spotify(edit.into()),
+            SettingsEdit::Hub(edit) => Self::Hub(edit.into()),
             SettingsEdit::System(edit) => Self::System(edit.into()),
         }
     }
@@ -218,6 +232,7 @@ impl SettingKey {
             .chain(IntegrationsKey::iter().map(Self::Integrations))
             .chain(DownloadsKey::iter().map(Self::Downloads))
             .chain(SpotifyKey::iter().map(Self::Spotify))
+            .chain(HubKey::iter().map(Self::Hub))
             .chain(SystemKey::iter().map(Self::System))
     }
 
@@ -254,6 +269,7 @@ impl SettingKey {
             | Self::Ui(_)
             | Self::Background(_)
             | Self::Lyrics(_)
+            | Self::Hub(_)
             | Self::System(_) => None,
         }
     }
@@ -306,6 +322,7 @@ impl Settings {
             SettingsEdit::Integrations(edit) => self.integrations.apply(edit),
             SettingsEdit::Downloads(edit) => self.downloads.apply(edit),
             SettingsEdit::Spotify(edit) => self.spotify.apply(edit),
+            SettingsEdit::Hub(edit) => self.hub.apply(edit),
             SettingsEdit::System(edit) => self.system.apply(edit),
         }
     }
@@ -324,6 +341,7 @@ impl Settings {
             }
             SettingsEdit::Downloads(edit) => checked(&mut self.downloads, key, |s| s.apply(edit)),
             SettingsEdit::Spotify(edit) => checked(&mut self.spotify, key, |s| s.apply(edit)),
+            SettingsEdit::Hub(edit) => checked(&mut self.hub, key, |s| s.apply(edit)),
             SettingsEdit::System(edit) => checked(&mut self.system, key, |s| s.apply(edit)),
         }
     }
@@ -359,6 +377,7 @@ impl Playback {
         match edit {
             PlaybackEdit::VolumeScrollStep(value) => self.volume_scroll_step = value,
             PlaybackEdit::CrossfadeSeconds(value) => self.crossfade_seconds = value,
+            PlaybackEdit::SmartCrossfade(value) => self.smart_crossfade = value,
             PlaybackEdit::BackBehavior(value) => self.back_behavior = value,
             PlaybackEdit::ChannelMode(value) => self.channel_mode = value,
             PlaybackEdit::Equalizer(value) => self.equalizer = value,
@@ -485,6 +504,16 @@ impl Spotify {
     }
 }
 
+impl Hub {
+    fn apply(&mut self, edit: HubEdit) {
+        match edit {
+            HubEdit::HubUrl(value) => self.hub_url = value,
+            HubEdit::HubSyncEnabled(value) => self.hub_sync_enabled = value,
+            HubEdit::HubRemoteControlEnabled(value) => self.hub_remote_control_enabled = value,
+        }
+    }
+}
+
 impl System {
     fn apply(&mut self, edit: SystemEdit) {
         match edit {
@@ -525,6 +554,7 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
     vec![
         SettingsEdit::Playback(PlaybackEdit::VolumeScrollStep(0.1)),
         SettingsEdit::Playback(PlaybackEdit::CrossfadeSeconds(6)),
+        SettingsEdit::Playback(PlaybackEdit::SmartCrossfade(false)),
         SettingsEdit::Playback(PlaybackEdit::BackBehavior(BackBehavior::AlwaysPrev)),
         SettingsEdit::Playback(PlaybackEdit::ChannelMode(ChannelMode::Mono)),
         SettingsEdit::Playback(PlaybackEdit::Equalizer(equalizer)),
@@ -604,6 +634,9 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
         })),
         SettingsEdit::Spotify(SpotifyEdit::SpotifyBrowser(Some("brave".into()))),
         SettingsEdit::Spotify(SpotifyEdit::SpotifyPreferActiveDevice(false)),
+        SettingsEdit::Hub(HubEdit::HubUrl("https://hub.example.org".into())),
+        SettingsEdit::Hub(HubEdit::HubSyncEnabled(false)),
+        SettingsEdit::Hub(HubEdit::HubRemoteControlEnabled(false)),
         SettingsEdit::System(SystemEdit::TracingEnabled(true)),
         SettingsEdit::System(SystemEdit::AutoCheckUpdates(false)),
         SettingsEdit::System(SystemEdit::MinimizeToTray(true)),
@@ -759,6 +792,7 @@ mod tests {
             SettingsEdit::Library(LibraryEdit::OfflineCacheMaxBytes(
                 crate::MAX_OFFLINE_CACHE_BYTES + 1,
             )),
+            SettingsEdit::Hub(HubEdit::HubUrl("not-a-url".into())),
             SettingsEdit::System(SystemEdit::ConnectivityCheckUrls(vec![
                 "cp.cloudflare.com".into(),
             ])),

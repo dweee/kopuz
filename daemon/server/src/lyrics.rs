@@ -19,7 +19,7 @@ pub use cache::prime;
 use cache::{LyricsInflightGuard, lyrics_cache, remember_lyrics, try_begin_lyrics_fetch};
 use local::fetch_local_lrc;
 use lrc::{extract_line_timestamps, parse_enhanced_words, parse_lrc};
-pub use request::{AppleMusicLyricsAuth, LyricsRequest, LyricsServerAuth, YouTubeMusicLyricsAuth};
+pub use request::{AppleMusicLyricsAuth, LyricsRequest, LyricsServerAuth};
 use server::{fetch_jellyfin_lyrics, fetch_subsonic_lyrics};
 pub use utils::lyrics::{LyricChunk, LyricLine, Lyrics};
 
@@ -127,6 +127,66 @@ struct PaxsenixAppleLyricPart {
     timestamp: Option<u64>,
     #[serde(default)]
     part: bool,
+}
+
+/// Lyrics from LRC text, word-timed where it carries `<mm:ss.xx>` tags; plain
+/// text when no line is timed. Nothing for text with no words.
+pub fn from_lrc(text: &str) -> Option<Lyrics> {
+    let lines = parse_lrc(text);
+    if !lines.is_empty() && lrc_has_usable_timing(text) {
+        return Some(Lyrics::Synced(lines));
+    }
+    // Timing that goes nowhere is words with no timing.
+    let plain = text
+        .lines()
+        .map(untagged)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (!plain.is_empty()).then_some(Lyrics::Plain(plain))
+}
+
+/// A line of LRC without its `[..]` and `<..>` tags.
+fn untagged(line: &str) -> String {
+    let mut words = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find(['[', '<']) {
+        let close = if rest[at..].starts_with('[') {
+            ']'
+        } else {
+            '>'
+        };
+        let Some(length) = rest[at + 1..].find(close) else {
+            break;
+        };
+        let inner = &rest[at + 1..at + 1 + length];
+        words.push_str(&rest[..at]);
+        // Only a time, or a `[tag:value]` like `[ar:Artist]`, is LRC's; "<3" and "[Chorus]" are words.
+        if !is_lrc_tag(inner, close == ']') {
+            words.push_str(&rest[at..at + 2 + length]);
+        }
+        rest = &rest[at + 2 + length..];
+    }
+    words.push_str(rest);
+    words.trim().to_string()
+}
+
+/// Whether `inner`, what a pair of brackets holds, is an LRC time or, in square
+/// brackets, an LRC metadata tag.
+fn is_lrc_tag(inner: &str, square: bool) -> bool {
+    let time = !inner.is_empty()
+        && inner.contains(':')
+        && inner
+            .chars()
+            .all(|character| character.is_ascii_digit() || matches!(character, ':' | '.'));
+    let metadata = square
+        && inner.split_once(':').is_some_and(|(name, _)| {
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|character| character.is_ascii_alphabetic())
+        });
+    time || metadata
 }
 
 /// Fetch lyrics from local files, source APIs and external providers, preferring
@@ -618,41 +678,7 @@ pub fn has_word_timestamps(lyrics: &Lyrics) -> bool {
 /// that was never one, and with local lyrics preferred, never reach a remote
 /// provider at all.
 fn is_remote_track(track_path: &str) -> bool {
-    [
-        "jellyfin:",
-        "subsonic:",
-        "custom:",
-        "applemusic:",
-        "ytmusic:",
-        "soundcloud:",
-        "spotify:",
-        "qobuz:",
-        "nextcloud:",
-    ]
-    .iter()
-    .any(|prefix| track_path.starts_with(prefix))
-}
-
-#[cfg(test)]
-fn extract_youtube_video_id(track_path: &str) -> Option<String> {
-    track_path
-        .strip_prefix("ytmusic:")
-        .and_then(|rest| rest.split(':').next())
-        .filter(|video_id| !video_id.trim().is_empty())
-        .map(|video_id| video_id.to_string())
-}
-
-#[cfg(test)]
-fn youtube_music_client(
-    auth: Option<&YouTubeMusicLyricsAuth>,
-) -> crate::ytmusic::YouTubeMusicClient {
-    match auth {
-        Some(auth) => crate::ytmusic::YouTubeMusicClient::signed_in_as(
-            auth.cookies.clone(),
-            auth.account.clone(),
-        ),
-        None => crate::ytmusic::YouTubeMusicClient::new(),
-    }
+    crate::playback_ref::PlaybackItemRef::parse(track_path).is_server()
 }
 
 fn lyrics_quality(lyrics: &Lyrics) -> u8 {
@@ -906,25 +932,6 @@ mod tests {
     use super::paxsenix::{best_itunes_song, paxsenix_apple_to_lyrics};
     use super::*;
 
-    #[tokio::test]
-    async fn youtube_music_lyrics_act_as_the_chosen_brand_account() {
-        let auth = |account: Option<&str>| YouTubeMusicLyricsAuth {
-            cookies: "SAPISID=abc".into(),
-            account: account.map(Into::into),
-        };
-        let brand = auth(Some("4242"));
-        assert_eq!(
-            youtube_music_client(Some(&brand))
-                .acting_as()
-                .await
-                .as_deref(),
-            Some("4242")
-        );
-        let own = auth(None);
-        assert_eq!(youtube_music_client(Some(&own)).acting_as().await, None);
-        assert_eq!(youtube_music_client(None).acting_as().await, None);
-    }
-
     #[test]
     fn a_run_is_conclusive_until_a_provider_cannot_be_reached() {
         let reach = ProviderReach::default();
@@ -997,6 +1004,31 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_answer_reads_as_synced_plain_or_nothing() {
+        let synced = from_lrc("[00:01.00]Hello\n[00:02.50]World").expect("words");
+        assert!(matches!(synced, Lyrics::Synced(lines) if lines.len() == 2));
+        assert_eq!(
+            from_lrc("[00:00.00]First\n[00:00.00]Second"),
+            Some(Lyrics::Plain("First\nSecond".into()))
+        );
+        assert_eq!(
+            from_lrc("No timing here\n"),
+            Some(Lyrics::Plain("No timing here".into()))
+        );
+        assert_eq!(from_lrc("  \n"), None);
+        assert_eq!(
+            from_lrc("[ar:Someone]\nI <3 you\n[Chorus]"),
+            Some(Lyrics::Plain("I <3 you\n[Chorus]".into())),
+            "only LRC's own tags are taken out"
+        );
+        assert_eq!(
+            from_lrc("[ar:Someone]\n[ti:Song]\n"),
+            None,
+            "metadata alone is no lyrics"
+        );
+    }
+
+    #[test]
     fn rejects_multi_line_lrc_without_progressing_timestamps() {
         assert!(lrc_has_usable_timing("[00:00.00]Only line"));
         assert!(lrc_has_usable_timing("[00:00.00]First\n[00:01.00]Second"));
@@ -1012,19 +1044,6 @@ mod tests {
 
         let lyrics = extract_from_lrclib_response(&response).expect("plain lyrics should convert");
         assert_eq!(lyrics, Lyrics::Plain("First\nSecond".to_string()));
-    }
-
-    #[test]
-    fn extracts_youtube_video_id_from_track_path() {
-        assert_eq!(
-            extract_youtube_video_id("ytmusic:r9jGBwgzEzA:https%3A%2F%2Fimg"),
-            Some("r9jGBwgzEzA".to_string())
-        );
-        assert_eq!(
-            extract_youtube_video_id("ytmusic:r9jGBwgzEzA"),
-            Some("r9jGBwgzEzA".to_string())
-        );
-        assert_eq!(extract_youtube_video_id("/music/song.flac"), None);
     }
 
     /// A streamed track has no `.lrc` beside it, so taking one for a file would

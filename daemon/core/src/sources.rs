@@ -122,6 +122,21 @@ impl Upstream for Network {
     }
 }
 
+pub(crate) type SessionRepair = std::sync::OnceLock<std::sync::Weak<SourceService>>;
+
+pub(crate) async fn recovering_through<T, A>(
+    recovery: &SessionRepair,
+    mut attempt: impl FnMut() -> A,
+) -> Result<T, ApiError>
+where
+    A: Future<Output = Result<T, ApiError>>,
+{
+    match recovery.get().and_then(std::sync::Weak::upgrade) {
+        Some(sources) => sources.recovering(attempt).await,
+        None => attempt().await,
+    }
+}
+
 fn auth_expired<T>(result: &Result<T, ApiError>) -> bool {
     matches!(result, Err(error) if error.code == ErrorCode::SourceAuthExpired)
 }
@@ -199,6 +214,13 @@ fn capabilities(source: &dyn server::source::MediaSource) -> SourceCapabilities 
         explicit_flags: caps.explicit_flags,
         watch_history: caps.watch_history,
         complete_play_history: caps.complete_play_history,
+        ratings: caps.ratings,
+        artist_info: caps.artist_info,
+        radio_stations: caps.radio_stations,
+        sonic_path: caps.sonic_path,
+        album_radio: caps.radio.album,
+        artist_radio: caps.radio.artist,
+        mix_radio: caps.radio.tracks,
         sync: caps.sync,
         downloads: caps.downloads,
         rip_audio: false,
@@ -243,6 +265,7 @@ fn capabilities(source: &dyn server::source::MediaSource) -> SourceCapabilities 
                 id: page.id,
                 label: api::Text::key(page.label),
                 icon: api::Icon::Class(page.icon.to_string()),
+                landing: page.landing,
             })
             .collect(),
         search_filters: source
@@ -254,6 +277,16 @@ fn capabilities(source: &dyn server::source::MediaSource) -> SourceCapabilities 
             })
             .collect(),
     }
+}
+
+/// A plugin holds an upload in its sandbox, which can grow to hold the
+/// largest; one at a time keeps several from adding up.
+async fn upload_turn() -> Result<tokio::sync::SemaphorePermit<'static>, ApiError> {
+    static ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    ONE_AT_A_TIME
+        .acquire()
+        .await
+        .map_err(|_| ApiError::internal("uploads have stopped"))
 }
 
 pub(crate) fn source_error(error: server::source::SourceError) -> ApiError {
@@ -308,18 +341,63 @@ impl SourceService {
                 "audio files must be between 1 byte and 500 MiB",
             ));
         }
-        // A plugin holds an upload in its sandbox, which can grow to hold the
-        // largest; one at a time keeps several from adding up.
-        static ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-        let _turn = ONE_AT_A_TIME
-            .acquire()
-            .await
-            .map_err(|_| ApiError::internal("uploads have stopped"))?;
+        let _turn = upload_turn().await?;
         let (_, source) = self.resolve(&upload.source_id).await?;
         source
-            .upload_track(upload.filename, upload.content)
+            .upload_track(upload.filename, upload.content, upload.album)
             .await
             .map_err(source_error)
+    }
+
+    pub async fn upload_album(&self, upload: api::AlbumUpload) -> Result<(), ApiError> {
+        let total: usize = upload.files.iter().map(|file| file.content.len()).sum();
+        if upload.files.iter().any(|file| file.content.is_empty())
+            || total == 0
+            || total > api::MAX_MUSIC_UPLOAD_BYTES
+        {
+            return Err(ApiError::invalid_input(
+                "an album must be between 1 byte and 500 MiB",
+            ));
+        }
+        let title = upload.title.trim().to_string();
+        if title.is_empty() {
+            return Err(ApiError::invalid_input("an album needs a title"));
+        }
+        let artist = upload
+            .artist
+            .map(|artist| artist.trim().to_string())
+            .filter(|artist| !artist.is_empty());
+        let files = upload
+            .files
+            .into_iter()
+            .map(|file| server::source::UploadFile {
+                filename: file.filename,
+                content: file.content,
+            })
+            .collect();
+        let _turn = upload_turn().await?;
+        let (_, source) = self.resolve(&upload.source_id).await?;
+        source
+            .upload_album(title, artist, files)
+            .await
+            .map_err(source_error)
+    }
+
+    pub async fn upload_targets(&self, id: &str) -> Result<api::UploadTargets, ApiError> {
+        let (_, source) = self.resolve(id).await?;
+        let targets = source.upload_targets().await.map_err(source_error)?;
+        Ok(api::UploadTargets {
+            albums: targets
+                .albums
+                .into_iter()
+                .map(|album| api::UploadAlbum {
+                    id: album.id,
+                    title: album.title,
+                    artist: album.artist,
+                })
+                .collect(),
+            new_albums: targets.new_albums,
+        })
     }
 
     pub fn new(
@@ -1136,6 +1214,64 @@ impl SourceService {
         self.store_credentials(provision, None).await
     }
 
+    /// Update a source's stored secret in place during background cookie
+    /// rotation or session recovery. Never treats rotated session cookies
+    /// (such as YouTube's `SAPISID`) as an account switch that clears playback.
+    async fn refresh_credentials(
+        &self,
+        server_id: &str,
+        secret: String,
+        fallback_user_id: Option<String>,
+    ) -> Result<SourceInfo, ApiError> {
+        if secret.is_empty() {
+            return Err(ApiError::invalid_input("the credential is empty"));
+        }
+        let mut server = self
+            .db
+            .load_server(server_id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| ApiError::not_found("no such server"))?;
+        server.access_token = Some(secret);
+        if server.user_id.is_none() {
+            server.user_id = fallback_user_id;
+        }
+        let active = self
+            .snapshot()
+            .await
+            .active
+            .server_id()
+            .is_some_and(|id| id == server_id);
+        let token = server.access_token.clone();
+        let user = server.user_id.clone();
+        let mut saved = config::SavedServer::from_music_server(&server);
+        let mut live = server.clone();
+        self.mutate(move |sources| {
+            match sources
+                .servers
+                .iter_mut()
+                .find(|entry| entry.id == saved.id)
+            {
+                Some(existing) => {
+                    saved.account = existing.account.clone();
+                    live.account = existing.account.clone();
+                    *existing = saved;
+                }
+                None => sources.servers.push(saved),
+            }
+            if active {
+                sources.server = Some(live);
+            }
+        })
+        .await?;
+        self.db
+            .set_server_credentials(server_id, token.as_deref(), user.as_deref())
+            .await
+            .map_err(db_error)?;
+        self.session.invalidate(Table::Servers);
+        self.source_info(server_id).await
+    }
+
     /// A browser sign-in names no profile, which forgets an earlier import's.
     async fn store_credentials(
         &self,
@@ -1302,15 +1438,19 @@ impl SourceService {
     /// The secret never leaves this process: the caller learns only that the
     /// source is now authenticated.
     pub async fn authenticate_source(&self, id: &str) -> Result<SourceInfo, ApiError> {
+        let server = self
+            .db
+            .load_server(id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| ApiError::not_found("no such server"))?;
+
+        if server.service == config::MusicService::Plugin {
+            return self.authenticate_plugin_source(server).await;
+        }
         #[cfg(target_os = "android")]
         {
-            let source = self
-                .db
-                .load_server(id)
-                .await
-                .map_err(db_error)?
-                .ok_or_else(|| ApiError::not_found("no such server"))?;
-            let (secret, user_id) = crate::android_signin::sign_in(source.service, source.url)
+            let (secret, user_id) = crate::android_signin::sign_in(server.service, server.url)
                 .await
                 .map_err(ApiError::internal)?;
             self.provision_credentials(CredentialProvision {
@@ -1323,16 +1463,6 @@ impl SourceService {
         }
         #[cfg(not(target_os = "android"))]
         {
-            let server = self
-                .db
-                .load_server(id)
-                .await
-                .map_err(db_error)?
-                .ok_or_else(|| ApiError::not_found("no such server"))?;
-
-            if server.service == config::MusicService::Plugin {
-                return self.authenticate_plugin_source(server).await;
-            }
             let browser = server::cookies::resolve_browser(server.yt_browser).await;
             // Kept when an existing session resumed, so the next expiry can
             // still re-read the imported profile.
@@ -1408,7 +1538,6 @@ impl SourceService {
 
     /// A plugin's own browser sign-in: its `login` opens the service's page
     /// and answers with what to store.
-    #[cfg(not(target_os = "android"))]
     async fn authenticate_plugin_source(
         &self,
         server: config::MusicServer,
@@ -1417,10 +1546,20 @@ impl SourceService {
             .id
             .ok_or_else(|| ApiError::not_found("no such server"))?;
         let device_id = self.snapshot().await.device_id.clone();
-        let open = |url: &str| webbrowser::open(url).map_err(|error| error.to_string());
-        let auth = server::provider::ProviderClient::new(server.service, server.url, device_id)
-            .with_plugin_service(server.plugin_service)
-            .with_browser(std::sync::Arc::new(open))
+        let client = server::provider::ProviderClient::new(server.service, server.url, device_id)
+            .with_plugin_service(server.plugin_service);
+        #[cfg(target_os = "android")]
+        let auth = crate::android_signin::run_browser(|open| async move {
+            client
+                .with_browser(open)
+                .login("", "")
+                .await
+                .map_err(source_error)
+        })
+        .await?;
+        #[cfg(not(target_os = "android"))]
+        let auth = client
+            .with_browser(plugin_browser())
             .login("", "")
             .await
             .map_err(source_error)?;
@@ -2055,19 +2194,14 @@ impl SourceService {
         // The stored session still stands, so the retry is all there is to do.
         // Storing it again would invalidate the servers table, and a read that
         // table re-runs would then recover on every answer.
-        let user = server::ytmusic::derive_user_id(&cookies).or(server.user_id.clone());
+        let user = server
+            .user_id
+            .clone()
+            .or_else(|| server::ytmusic::derive_user_id(&cookies));
         if server.access_token.as_deref() == Some(cookies.as_str()) && user == server.user_id {
             return true;
         }
-        match self
-            .provision_credentials(CredentialProvision {
-                server_id: id.to_string(),
-                secret: cookies,
-                user_id: user,
-                browser: None,
-            })
-            .await
-        {
+        match self.refresh_credentials(id, cookies, user).await {
             Ok(_) => {
                 tracing::info!(source = %id, "recovered the YouTube Music session");
                 true
@@ -2167,15 +2301,7 @@ impl SourceService {
         match server::ytmusic::verify_session_keepalive::tick(&cookies).await {
             Ok(Some(rotated)) => {
                 let user = server::ytmusic::derive_user_id(&rotated);
-                if let Err(error) = self
-                    .provision_credentials(CredentialProvision {
-                        server_id: id,
-                        secret: rotated,
-                        user_id: user,
-                        browser: None,
-                    })
-                    .await
-                {
+                if let Err(error) = self.refresh_credentials(&id, rotated, user).await {
                     tracing::warn!(%error, "storing rotated YouTube Music cookies failed");
                 }
             }
@@ -2201,15 +2327,7 @@ impl SourceService {
         };
         match server::spotify::auth::refresh_packed(&packed, server.url.clone()).await {
             Ok(refreshed) if refreshed != packed => {
-                if let Err(error) = self
-                    .provision_credentials(CredentialProvision {
-                        server_id: id,
-                        secret: refreshed,
-                        user_id: server.user_id.clone(),
-                        browser: None,
-                    })
-                    .await
-                {
+                if let Err(error) = self.refresh_credentials(&id, refreshed, None).await {
                     tracing::warn!(%error, "storing the refreshed Spotify token failed");
                 }
             }
@@ -2305,6 +2423,12 @@ async fn resume_from_profiles(
         .await
         .ok()?;
     try_resume_ytmusic(Some(cookies)).await
+}
+
+/// Opens the page a plugin's sign-in sends the person to.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn plugin_browser() -> plugin_host::Opener {
+    std::sync::Arc::new(|url: &str| webbrowser::open(url).map_err(|error| error.to_string()))
 }
 
 #[cfg(test)]
@@ -2489,6 +2613,43 @@ mod tests {
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         assert_eq!(upstream.recoveries(), 1);
         assert_eq!(fixture.token().await.as_deref(), Some("SAPISID=fresh"));
+    }
+
+    #[tokio::test]
+    async fn a_background_sync_repairs_the_session_through_its_attached_sources() {
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some("SAPISID=fresh")));
+        let fixture = signed_in(upstream.clone()).await;
+        let repair = SessionRepair::new();
+        let _ = repair.set(Arc::downgrade(&fixture.sources));
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        let answer = recovering_through(&repair, || async {
+            if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(expired());
+            }
+            Ok(fixture.token().await)
+        })
+        .await
+        .expect("retried");
+
+        assert_eq!(answer.as_deref(), Some("SAPISID=fresh"));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(upstream.recoveries(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_background_sync_without_sources_answers_as_it_is() {
+        let repair = SessionRepair::new();
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        let answer: Result<(), ApiError> = recovering_through(&repair, || async {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            Err(expired())
+        })
+        .await;
+
+        assert_eq!(answer.unwrap_err().code, ErrorCode::SourceAuthExpired);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -2699,6 +2860,86 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn recovering_rotated_ytmusic_cookies_preserves_playback_and_queue() {
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some("SAPISID=rotated-cookie")));
+        let fixture = signed_in(upstream).await;
+        fixture
+            .sources
+            .session
+            .set_sources(fixture.sources.snapshot().await);
+        fixture
+            .db
+            .set_server_credentials("yt", Some("SAPISID=initial-cookie"), Some("yt-initial"))
+            .await
+            .expect("seed credentials");
+        let track = reader::Track {
+            id: reader::TrackId::Server {
+                service: config::MusicService::YtMusic,
+                item_id: "dQw4w9WgXcQ".into(),
+            },
+            cover: None,
+            album_id: String::new(),
+            title: "Never Gonna Give You Up".into(),
+            artist: "Rick Astley".into(),
+            album: "Whenever You Need Somebody".into(),
+            duration: 213,
+            khz: 44,
+            bitrate: 256,
+            bit_depth: 0,
+            bpm: None,
+            track_number: None,
+            disc_number: None,
+            musicbrainz_release_id: None,
+            musicbrainz_recording_id: None,
+            musicbrainz_track_id: None,
+            playlist_item_id: None,
+            credits: Vec::new(),
+            artists: Vec::new(),
+            replay_gain: config::ReplayGainInfo::default(),
+            explicit: false,
+            plays: None,
+            counterpart: None,
+        };
+        fixture
+            .sources
+            .session
+            .restore_queue(db::QueueSnapshot {
+                version: 1,
+                queue: vec![track],
+                current_queue_index: 0,
+                progress_secs: 42,
+                ..Default::default()
+            })
+            .await
+            .expect("seed queue");
+        assert_eq!(fixture.sources.session.state().queue.length, 1);
+
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+        request(&fixture, &attempts).await.expect("recovered");
+
+        let stored = fixture
+            .db
+            .load_server("yt")
+            .await
+            .expect("load")
+            .expect("server");
+        assert_eq!(
+            stored.access_token.as_deref(),
+            Some("SAPISID=rotated-cookie")
+        );
+        assert_eq!(stored.user_id.as_deref(), Some("yt-initial"));
+        let state = fixture.sources.session.state();
+        assert_eq!(
+            state.queue.length, 1,
+            "rotating YouTube Music cookies must not clear the active queue"
+        );
+        assert!(
+            state.track.is_some(),
+            "rotating YouTube Music cookies must not stop the playing track"
+        );
+    }
+
     /// Switching to anonymous keeps the old sign-in's row; rotating it would keep that session alive.
     #[test]
     fn an_anonymous_source_never_rotates_a_leftover_token() {
@@ -2896,6 +3137,7 @@ mod tests {
                 khz: 44,
                 bitrate: 320,
                 bit_depth: 0,
+                bpm: None,
                 track_number: None,
                 disc_number: None,
                 musicbrainz_release_id: None,

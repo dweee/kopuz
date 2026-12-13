@@ -6,7 +6,6 @@
 //! own types: every `api` value must survive api -> proto -> api unchanged.
 
 mod generated {
-    // Tonic controls these signatures and its unboxed Status.
     #![allow(clippy::large_enum_variant, clippy::result_large_err)]
     tonic::include_proto!("kopuz.v1");
 }

@@ -188,6 +188,7 @@ playlist_name_input = Çalma Listesi Adı
 browser_sign_in_needs_host = Tarayıcıyla oturum açmak için ana makineye erişim gerekiyor. Aşağıdaki komutu çalıştırın ve kopuz'u yeniden başlatın.
 browser_playback_needs_host = Oynatma, ana makinedeki bir tarayıcıda çalışır ve bu Flatpak henüz ona erişemiyor. Aşağıdaki komutu çalıştırın ve kopuz'u yeniden başlatın.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = Medya Sunucusu
 saved_servers = Kayıtlı Sunucular
@@ -234,6 +235,8 @@ time = Süre
 genre = Tür
 plays = Çalma
 track_count = { $count } parça
+album_count = { $count } albüm
+artist_count = { $count } sanatçı
 songs = şarkı
 min = dk
 
@@ -625,6 +628,7 @@ sort_field_genre = Tür
 sort_field_album = Albüm
 sort_field_duration = Süre
 sort_field_date_added = Eklenme tarihi
+sort_field_last_played = Son çalınan
 sort_field_name = Ad
 sort_field_tracks = Parçalar
 sort_field_albums = Albümler
@@ -763,12 +767,15 @@ prefer_word_synced_lyrics_description = Ask every lyrics provider for word-by-wo
 lyrics_offset_description = Shift the lyrics against the audio, in milliseconds.
 lyrics_offset_auto_description = Shift by the engine's measured output latency, currently { $latency } ms.
 crossfade_description = Overlap the end of one track with the start of the next.
+smart_crossfade = Akıllı geçiş
+smart_crossfade_description = Bir albümün parçalarını geçişsiz çal ve geçişi sessizlikten sonra değil müziğin bittiği yerde başlat.
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
 sample_rate_mode_description = Resample to the system rate, or follow each track's own.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
+language_auto = System default
 
 interface_nav = Navigation
 interface_nav_position = Navigation bar
@@ -857,6 +864,7 @@ job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = Sıra değiştirildi
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -947,6 +955,13 @@ library_group_unknown = Unknown
 library_columns = Columns
 library_column_plays = Plays
 library_column_format = Format
+library_column_rating = Derecelendirme
+rate_stars =
+    { $count ->
+        [one] { $count } yıldız ver
+       *[other] { $count } yıldız ver
+    }
+clear_rating = Derecelendirmeyi temizle
 library_column_quality = Quality
 library_density = Row height
 library_density_description = How much room each row is given.
@@ -1018,7 +1033,6 @@ daemon_newer = Kopuz açıkken güncellendi. Güncellemeyi tamamlamak için yeni
 sign_in_with_webview = Sign in within Kopuz
 webview_sign_in_help = Sign-in opens inside Kopuz. Close the sign-in window to cancel.
 
-settings_group_app = Uygulama
 settings_group_playback = Oynatma
 settings_group_services = Hizmetler
 settings_group_theme = Tema
@@ -1038,6 +1052,19 @@ music_uploaded =
        *[other] { $count } dosya yüklendi.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music
@@ -1195,6 +1222,14 @@ plugin_install = Kur
 plugin_update = Güncelle
 plugin_remove = Kaldır
 plugin_working = Çalışıyor…
+plugin_integration = Integration
+plugin_integration_hint = Adds an integration rather than a source. Turn it on under Connectivity.
+plugin_set_up = Set up
+plugin_controls_playback = Can play, pause, skip and change what is queued. Only install it if you trust it.
+plugin_reads_library = Can see your library, playlists and favorites. Only install it if you trust it.
+plugin_reads_audio = Parçalarının sesini okuyabilir. Yalnızca güveniyorsan kur.
+plugin_keeps_storage = Kendi verilerini saklar. Yalnızca güveniyorsan kur.
+plugin_tab_empty = Nothing here for this track
 library_empty_offline = Henüz çevrimdışı kullanılabilen bir şey yok
 library_empty_offline_detail = Şarkıları indir ya da çevrimiçiyken çal, çevrimdışı dinlemek için saklansınlar.
 
@@ -1210,8 +1245,8 @@ removable_listen_help = Switch to this disc and start listening? It stays availa
 removable_later = Not now
 removable_listen = Listen
 removable_temporary = Temporary — until ejected
-discord_presence_upload_cover = Upload local covers for Discord
-discord_presence_upload_cover_help = When a local song has no cover MusicBrainz or iTunes can find, its embedded art is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
+discord_presence_upload_cover = Upload covers Discord can't reach
+discord_presence_upload_cover_help = When a song has no cover MusicBrainz or iTunes can find, its own art (embedded in a local file, or from your Subsonic server) is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
 discord_presence_listen_button = Show a "Listen on Kopuz" button
 discord_presence_listen_button_help = For songs from a source anyone can play, such as YouTube Music, your Discord card gets a button that starts the song where you are in it, followed by what you have queued. Friends without Kopuz land on its download page.
 listen_link_playing = Playing the shared song
@@ -1221,8 +1256,6 @@ listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
 playlist_imported = Imported { $matched } songs.
 playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
-swiped_play_next = Sıradaki: "{ $title }"
-swiped_add_to_queue = "{ $title }" sıraya eklendi
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
 output_device = Output device
@@ -1250,6 +1283,7 @@ interface_notifications_track_in_app = Uygulama içinde
 interface_notifications_track_desktop = Masaüstü bildirimi
 player_on_other_display = Oynatıcıyı diğer ekranda aç
 import_playlist_link = Spotify çalma listesi bağlantısını içe aktar
+listening_day = 24 saat
 listening_week = 7 gün
 listening_month = 30 gün
 listening_year = Yıl
@@ -1286,4 +1320,215 @@ interface_panel_side = Taraf
 interface_panel_side_description = Çalma listesi sütununun sayfanın hangi tarafında duracağı.
 interface_queue_side = Sıra ve şarkı sözü sütunu tarafı
 interface_queue_side_description = Sabitlenen sıra ve şarkı sözü sütununun sayfanın hangi tarafında açılacağı.
+artist_info_link = Bu sanatçı hakkında daha fazlası
+radio_from_server = Sunucunuzdan
+radio_metadata_basis = AudioMuse bu şarkıları henüz tanımıyor, bu yüzden bu radyo etiketleri ve Last.fm'i izliyor.
+mix_from_queue = Sıradan karışım
+sonic_path_start = Ses yolunu buradan başlat
+sonic_path_end = Buraya ses yolu
+sonic_path_marked = Ses yolu burada başlıyor. Başka bir şarkıda “Buraya ses yolu” seçeneğini seçin.
+integration_controls = Plugin controls
+hub_account = Kopuz Hesabı
+hub_account_description = Kitaplığını eşitlemek, cihazlar arasında oynatmayı kontrol etmek ve Jam oturumlarına katılmak için giriş yap.
+hub_server_url = Hub sunucu adresi
+hub_server_url_description = Varsayılan Kopuzer hub sunucusunu kullan veya kendi barındırdığın sunucu adresini gir.
+hub_sync_enabled = Kitaplığı cihazlar arasında eşitle
+hub_remote_control_enabled = Uzaktan kontrole izin ver
+hub_email = E-posta
+hub_display_name = Görünen ad
+hub_sign_in = Giriş yap
+hub_create_account = Hesap oluştur
+hub_sign_out = Çıkış yap
+hub_signing_in = Giriş yapılıyor…
+hub_continue_with = { $provider } ile devam et
+hub_linked_accounts = Bağlı hesaplar
+hub_linked_existing_account = Mevcut Kopuz hesabına bağlandı.
+hub_devices = Cihazlar
+hub_this_device = Bu cihaz
+hub_revoke_device = Kaldır
+hub_passkeys = Geçiş anahtarları
+hub_no_passkeys = Kayıtlı geçiş anahtarı yok
+hub_no_devices = Kayıtlı cihaz yok
+hub_switch_to_register = Hesabın yok mu? Oluştur
+hub_switch_to_login = Zaten hesabın var mı? Giriş yap
+
+hub_jam = Jam
+hub_jam_description = Farklı müzik kaynaklarında bile arkadaşlarınızla senkronize müzik dinleyin.
+hub_jam_start = Jam Başlat
+hub_jam_join = Jam'e Katıl
+hub_jam_leave = Jam'den Ayrıl
+hub_jam_invite_code = Davet kodu veya bağlantısı
+hub_jam_copy_invite = Davet bağlantısını kopyala
+hub_jam_invite_copied = Jam davet bağlantısı kopyalandı
+hub_jam_members = Dinleyiciler
+hub_jam_queue = Jam sırası
+hub_jam_add_current = Çalan parçayı ekle
+
+hub_sync_now = Şimdi eşitle
+hub_sync_status_synced = Eşitlendi
+hub_sync_status_syncing = Eşitleniyor...
+hub_sync_status_pending = { $count } bekliyor
+hub_sync_status_off = Eşitleme kapalı
+
+hub_key_title = Şifreleme anahtarı
+hub_key_missing = Bu cihazda hesabının şifreleme anahtarı olana kadar eşitleme ve uzaktan kontrol kapalı kalır. İlk cihazında yeni bir anahtar oluştur ya da anahtarı olan bir cihazdan kurtarma kodunu gir.
+hub_key_create = Yeni anahtar oluştur
+hub_key_import = Kurtarma kodunu kullan
+hub_key_code_placeholder = Kurtarma kodu
+hub_key_fingerprint = Anahtar { $fingerprint }
+hub_key_show = Kurtarma kodunu göster
+hub_key_hide = Kurtarma kodunu gizle
+hub_key_code_hint = Bu kodu güvenli bir yerde sakla. Kodu bilen herkes eşitlenen verilerini okuyabilir ve hub bu kodu senin için kurtaramaz.
+hub_key_copy = Kopyala
+hub_key_copied = Kurtarma kodu kopyalandı
+hub_key_needed = Şifreleme anahtarı gerekli
+
+# Playlist & Sidebar commands
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Çalma listesinden { $count } parça kaldırıldı
+       *[other] Çalma listesinden { $count } parça kaldırıldı
+    }
+playlist_track_move_up = Parçayı çalma listesinde yukarı taşı
+playlist_track_move_down = Parçayı çalma listesinde aşağı taşı
+panel_move_up = Kenar çubuğunda yukarı taşı
+panel_move_down = Kenar çubuğunda aşağı taşı
+panel_reset_order = Kenar çubuğu sırasını sıfırla
+panel_order_reset = Kenar çubuğu sırası sıfırlandı
+switch_to_source = { $source } kaynağına geç
+delete_from_disk = Diskten sil
+remove_from_library = Kitaplıktan kaldır
+delete_tracks_disk_body =
+    { $count ->
+        [1] “{ $name }” diskten silinecek. Bu işlem geri alınamaz.
+       *[other] { $count } parça diskten silinecek. Bu işlem geri alınamaz.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [1] “{ $name }” kitaplıktan kaldırılacak.
+       *[other] { $count } parça kitaplıktan kaldırılacak.
+    }
+album_delete_disk_body = “{ $name }” ve parçaları diskten silinecek. Bu işlem geri alınamaz.
+album_delete_cache_body = “{ $name }” önbellekten kaldırılacak.
+playlist_delete_local_body = “{ $name }” silinecek. Parçaları kitaplıkta kalır.
+folder_delete_body = “{ $name }” klasörü silinecek. İçindeki çalma listeleri korunur.
+shortcuts_reassign = Bunun yerine burada kullan
+
+# Shared components
+unmute = Sesi aç
+step_down = Azalt
+step_up = Artır
+seek_position = Oynatma konumu
+form_discard_title = Değişiklikler silinsin mi?
+form_discard_body = Kaydedilmemiş değişikliklerin kaybolacak.
+color_invalid = Rengi #rrggbb biçiminde gir.
+remove_cover_body = Mevcut resim kaldırılacak.
+radio_live = Canlı
+radio_connecting = Bağlanıyor…
+radio_no_streams = Bu istasyonun yayını yok
+radio_pin = Seçilenlere ekle
+radio_unpin = Seçilenlerden kaldır
+radio_more_streams = Tüm { $count } yayını göster
+radio_fewer_streams = Daha az yayın göster
+column_move_left = { $column } sütununu sola taşı
+column_move_right = { $column } sütununu sağa taşı
+
+# Pages: home, library, playlists, radio
+reset_home_confirm = Ana sayfadaki tüm bölümler yerlerine geri konsun ve gizlenenler yeniden gösterilsin mi?
+hero_shorter = Öne çıkan albümü kısalt
+hero_taller = Öne çıkan albümü uzat
+for_you_failed = Miksin yüklenemedi
+source_signed_out_discover = Discover'a göz atmak için { $source } hesabına giriş yap.
+server_playlist_detail = Sunucu çalma listesi · { $detail }
+cd_rip_hide = Gizle
+cd_rip_runs_on = Dönüştürme arka planda devam eder.
+no_artists_found = Kitaplığında henüz sanatçı yok
+playlist_tracks_unavailable = Bu parçalar henüz kitaplıkta yok
+playlist_tracks_unavailable_detail = Kitaplık eşitlendikten sonra görünürler.
+playlist_folder_empty = Bu klasör boş
+playlist_folder_empty_detail = Menüsünden bir çalma listesini buraya taşı.
+radio_no_stations = Şu anda kullanılabilir istasyon yok
+radio_showing_top = İlk { $count }
+radio_selected_hidden =
+    { $count ->
+        [1] Aramanın gizlediği { $count } seçili istasyon var
+       *[other] Aramanın gizlediği { $count } seçili istasyon var
+    }
+
+# Pages: settings, onboarding, lyrics, metadata
+settings_locked_count =
+    { $count ->
+        [one] Uygulama dışında sabitlenmiş { $count } ayar var ve burada değiştirilemez.
+       *[other] Uygulama dışında sabitlenmiş { $count } ayar var ve burada değiştirilemez.
+    }
+theme_delete_body = “{ $name }” kalıcı olarak silinecek.
+theme_delete_in_use_body = “{ $name }” kalıcı olarak silinecek ve Kopuz varsayılan temaya geçecek.
+theme_name_required = Kaydetmeden önce temaya bir ad ver.
+theme_contrast_low = Bu arka planda metin okunması zor (kontrast { $ratio }:1, hedef 4,5:1).
+custom_font_overridden = Kullanılmıyor: Arayüz altındaki { $font } yazı tipi bunun yerine geçer.
+reduce_animations_overrides_motion = Bu açık olduğu sürece Arayüz altındaki Hareket ayarı etkisizdir.
+interface_motion_overridden = Görünüm altında Animasyonları azalt açık, bu yüzden hareket kapalı kalır.
+interface_font_overrides_file = Görünüm altında seçilen özel yazı tipi dosyası yerine bu yazı ailesi kullanılır.
+eq_applies_when_on = Bu değişiklikleri duymak için ekolayzeri aç.
+logs_open_failed = Günlükler klasörü açılamadı: { $error }
+logs_export_failed = Günlükler dışa aktarılamadı: { $error }
+logs_exported = Günlükler dışa aktarıldı.
+plugin_remove_body = { $name } Kopuz'dan kaldırılır. Eklediği kaynaklar ve entegrasyonlar çalışmayı durdurur.
+source_delete_body = “{ $name }” ve oturum bilgisi kaldırılır, parçaları kitaplıktan çıkar.
+folder_removed = { $folder } bu kaynaktan kaldırıldı.
+radio_registry_removed = { $url } kaldırıldı.
+radio_registry_enabled = { $url } açık.
+radio_registry_url = Kayıt defteri adresi
+username_required = Kullanıcı adını gir.
+password_required = Parolanı gir.
+music_upload_read_failed = Dosya okunamadı: { $error }
+lyrics_load_failed = Şarkı sözleri yüklenemedi
+lyrics_idle = Bir şarkı çalarken şarkı sözleri burada görünür.
+onboarding_connect_slow = Bu normalden uzun sürüyor. Adresi kontrol et ya da yeniden dene.
+onboarding_skip_hint = Kurulumu Ayarlar, Genel bölümünden yeniden çalıştırabilirsin.
+onboarding_source_removed = { $name } kaldırıldı.
+onboarding_ready_no_source = Müzik eklemeyi istediğin zaman Ayarlar, Kitaplık bölümünden yapabilirsin.
+onboarding_ready_title = Kurulum tamamlandı
+palette_search_failed = Arama yapılamadı
+downloads_status = İndirmeler: { $pending } sırada, { $failed } başarısız
+metadata_batch_progress = { $done } / { $total } kaydediliyor…
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } parça güncellendi.
+       *[other] { $count } parça güncellendi.
+    }
+cover_read_failed = Resim okunamadı: { $error }
+more_options = Diğer seçenekler
+folder_name_required = Klasör adı gerekli
+playlist_link_required = Bir playlist bağlantısı yapıştır
+prompt_answer_required = Bir yanıt gir
+onboarding_connect_slow_no_address = Bu normalden uzun sürüyor. Birazdan tekrar dene.
+listening_show_stats = Dinleme istatistiklerini göster
+listening_hide_stats = Dinleme istatistiklerini gizle
+
+marketplace = Pazar Yeri
+marketplace_themes = Temalar
+marketplace_themes_description = Topluluğun paylaştığı temalara göz at ve yükle.
+marketplace_themes_empty = Henüz topluluk teması yok. Ayarlar içindeki Görünüm bölümünden kendi temanı paylaş.
+marketplace_themes_unreachable = Tema pazar yerine ulaşılamadı: { $error }
+marketplace_theme_apply = Uygula
+marketplace_theme_active = Etkin
+marketplace_theme_open_editor = Tema Düzenleyiciyi Aç
+theme_share_marketplace = Pazar Yerinde Paylaş
+theme_share_author = Yazar
+theme_share_author_placeholder = Adın veya kullanıcı adın
+theme_share_author_required = Yayınlamadan önce bir yazar adı gir.
+theme_share_description = Açıklama
+theme_share_description_placeholder = Kısa açıklama (isteğe bağlı)
+theme_share_publish = Yayınla
+theme_share_published = Tema Pazar Yerinde yayınlandı.
+theme_quick_start = Hızlı Başlangıç
+theme_from_preset = Hazır Temadan Başla
+theme_seed_color = Ana Renk
+theme_generate = Oluştur
+theme_from_image = Görselden
+theme_from_cover = Çalan Parçadan
+theme_image_failed = Bu görselden renkler çıkarılamadı.
+theme_live_preview = Canlı Önizleme
+theme_reset = Sıfırla
 service_summary_qobuz = Qobuz · FLAC

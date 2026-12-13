@@ -13,6 +13,7 @@
   "cover_art_darkening": 45,
   "cover_fetch_strategy": "MusicBrainzOnly",
   "crossfade_seconds": 4,
+  "smart_crossfade": true,
   "custom_background_path": "/home/me/Pictures/wall.png",
   "custom_font_path": "",
   "custom_themes": {
@@ -54,6 +55,9 @@
   },
   "exclusive_output": false,
   "fullscreen_use_player_bar": false,
+  "hub_remote_control_enabled": true,
+  "hub_sync_enabled": true,
+  "hub_url": "https://kopuz.moe",
   "language": "tr",
   "listen_address": "",
   "live_theme_path": "",

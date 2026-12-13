@@ -188,6 +188,7 @@ playlist_name_input = Lejátszási lista neve
 browser_sign_in_needs_host = A böngészős bejelentkezéshez hozzáférés kell a gazdagéphez. Futtasd az alábbi parancsot, majd indítsd újra a kopuz alkalmazást.
 browser_playback_needs_host = A lejátszás a gazdagép egyik böngészőjében fut, amelyet ez a Flatpak még nem ér el. Futtasd az alábbi parancsot, majd indítsd újra a kopuz alkalmazást.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = Médiaszerver
 saved_servers = Mentett szerverek
@@ -234,6 +235,8 @@ time = Idő
 genre = Műfaj
 plays = Lejátszások
 track_count = { $count } dal
+album_count = { $count } album
+artist_count = { $count } előadó
 songs = dalok
 min = perc
 
@@ -625,6 +628,7 @@ sort_field_genre = Műfaj
 sort_field_album = Album
 sort_field_duration = Időtartam
 sort_field_date_added = Hozzáadás dátuma
+sort_field_last_played = Utoljára lejátszva
 sort_field_name = Név
 sort_field_tracks = Dalok
 sort_field_albums = Albumok
@@ -763,12 +767,15 @@ prefer_word_synced_lyrics_description = Ask every lyrics provider for word-by-wo
 lyrics_offset_description = Shift the lyrics against the audio, in milliseconds.
 lyrics_offset_auto_description = Shift by the engine's measured output latency, currently { $latency } ms.
 crossfade_description = Overlap the end of one track with the start of the next.
+smart_crossfade = Intelligens áttűnés
+smart_crossfade_description = Egy album számait áttűnés nélkül játssza, és ott kezdi az áttűnést, ahol a zene véget ér, nem a csend után.
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
 sample_rate_mode_description = Resample to the system rate, or follow each track's own.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
+language_auto = System default
 
 interface_nav = Navigation
 interface_nav_position = Navigation bar
@@ -857,6 +864,7 @@ job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = Sor lecserélve
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -947,6 +955,13 @@ library_group_unknown = Unknown
 library_columns = Columns
 library_column_plays = Plays
 library_column_format = Format
+library_column_rating = Értékelés
+rate_stars =
+    { $count ->
+        [one] Értékelés: { $count } csillag
+       *[other] Értékelés: { $count } csillag
+    }
+clear_rating = Értékelés törlése
 library_column_quality = Quality
 library_density = Row height
 library_density_description = How much room each row is given.
@@ -1018,7 +1033,6 @@ daemon_newer = Kopuz was updated while it was open. Restart it to finish updatin
 sign_in_with_webview = Sign in within Kopuz
 webview_sign_in_help = Sign-in opens inside Kopuz. Close the sign-in window to cancel.
 
-settings_group_app = Alkalmazás
 settings_group_playback = Lejátszás
 settings_group_services = Szolgáltatások
 settings_group_theme = Téma
@@ -1038,6 +1052,19 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music
@@ -1206,6 +1233,14 @@ plugin_install = Install
 plugin_update = Update
 plugin_remove = Remove
 plugin_working = Working…
+plugin_integration = Integration
+plugin_integration_hint = Adds an integration rather than a source. Turn it on under Connectivity.
+plugin_set_up = Set up
+plugin_controls_playback = Can play, pause, skip and change what is queued. Only install it if you trust it.
+plugin_reads_library = Can see your library, playlists and favorites. Only install it if you trust it.
+plugin_reads_audio = Can read the audio of your tracks. Only install it if you trust it.
+plugin_keeps_storage = Keeps data of its own. Only install it if you trust it.
+plugin_tab_empty = Nothing here for this track
 library_empty_offline = Nothing is available offline yet
 library_empty_offline_detail = Download songs, or play them while online, to keep them for offline listening.
 
@@ -1221,8 +1256,8 @@ removable_listen_help = Switch to this disc and start listening? It stays availa
 removable_later = Not now
 removable_listen = Listen
 removable_temporary = Temporary — until ejected
-discord_presence_upload_cover = Upload local covers for Discord
-discord_presence_upload_cover_help = When a local song has no cover MusicBrainz or iTunes can find, its embedded art is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
+discord_presence_upload_cover = Upload covers Discord can't reach
+discord_presence_upload_cover_help = When a song has no cover MusicBrainz or iTunes can find, its own art (embedded in a local file, or from your Subsonic server) is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
 discord_presence_listen_button = Show a "Listen on Kopuz" button
 discord_presence_listen_button_help = For songs from a source anyone can play, such as YouTube Music, your Discord card gets a button that starts the song where you are in it, followed by what you have queued. Friends without Kopuz land on its download page.
 listen_link_playing = Playing the shared song
@@ -1232,8 +1267,6 @@ listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
 playlist_imported = Imported { $matched } songs.
 playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
-swiped_play_next = Következő: „{ $title }”
-swiped_add_to_queue = „{ $title }” hozzáadva a lejátszási sorhoz
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
 output_device = Output device
@@ -1261,6 +1294,7 @@ interface_notifications_track_in_app = Az alkalmazásban
 interface_notifications_track_desktop = Asztali értesítés
 player_on_other_display = Lejátszó a másik kijelzőn
 import_playlist_link = Spotify-lejátszási lista linkjének importálása
+listening_day = 24 óra
 listening_week = 7 nap
 listening_month = 30 nap
 listening_year = Év
@@ -1297,4 +1331,215 @@ interface_panel_side = Oldal
 interface_panel_side_description = Az oldal melyik szélén van a lejátszási listák oszlopa.
 interface_queue_side = A sor és dalszöveg oszlop oldala
 interface_queue_side_description = Melyik oldalon nyílik a dokkolt sor és dalszöveg oszlop.
+artist_info_link = Továbbiak erről az előadóról
+radio_from_server = A szerveredről
+radio_metadata_basis = Az AudioMuse még nem ismeri ezeket a dalokat, ezért ez a rádió a címkéket és a Last.fm-et követi.
+mix_from_queue = Keverék a várólistából
+sonic_path_start = Hangzásút indítása innen
+sonic_path_end = Hangzásút ide
+sonic_path_marked = A hangzásút innen indul. Egy másik dalnál válaszd a „Hangzásút ide” lehetőséget.
+integration_controls = Plugin controls
+hub_account = Kopuz Account
+hub_account_description = Sign in to sync your library, control playback across devices, and join Jam sessions.
+hub_server_url = Hub server URL
+hub_server_url_description = Use the default Kopuzer hub or point to your own self-hosted instance.
+hub_sync_enabled = Sync library across devices
+hub_remote_control_enabled = Allow remote control
+hub_email = Email
+hub_display_name = Display name
+hub_sign_in = Sign in
+hub_create_account = Create account
+hub_sign_out = Sign out
+hub_signing_in = Signing in…
+hub_continue_with = Continue with { $provider }
+hub_linked_accounts = Linked accounts
+hub_linked_existing_account = Linked to your existing Kopuz account.
+hub_devices = Devices
+hub_this_device = This device
+hub_revoke_device = Revoke
+hub_passkeys = Passkeys
+hub_no_passkeys = No passkeys registered
+hub_no_devices = No devices registered
+hub_switch_to_register = Need an account? Create one
+hub_switch_to_login = Already have an account? Sign in
+
+hub_jam = Jam
+hub_jam_description = Listen together with friends in sync across different music sources.
+hub_jam_start = Start Jam
+hub_jam_join = Join Jam
+hub_jam_leave = Leave Jam
+hub_jam_invite_code = Invite code or link
+hub_jam_copy_invite = Copy invite link
+hub_jam_invite_copied = Jam invite link copied
+hub_jam_members = Listeners
+hub_jam_queue = Jam queue
+hub_jam_add_current = Add current track
+
+hub_sync_now = Sync now
+hub_sync_status_synced = Synced
+hub_sync_status_syncing = Syncing...
+hub_sync_status_pending = { $count } pending
+hub_sync_status_off = Sync disabled
+
+hub_key_title = Encryption key
+hub_key_missing = Sync and remote control stay off on this device until it has your account's encryption key. Create one on your first device, or enter the recovery code from a device that has it.
+hub_key_create = Create new key
+hub_key_import = Use recovery code
+hub_key_code_placeholder = Recovery code
+hub_key_fingerprint = Key { $fingerprint }
+hub_key_show = Show recovery code
+hub_key_hide = Hide recovery code
+hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your synced data, and the hub cannot recover it for you.
+hub_key_copy = Copy
+hub_key_copied = Recovery code copied
+hub_key_needed = Needs encryption key
+
+# Lejátszási lista és oldalsáv parancsai
+tracks_removed_from_playlist =
+    { $count ->
+        [one] { $count } dal eltávolítva a lejátszási listából
+       *[other] { $count } dal eltávolítva a lejátszási listából
+    }
+playlist_track_move_up = Dal mozgatása feljebb a lejátszási listában
+playlist_track_move_down = Dal mozgatása lejjebb a lejátszási listában
+panel_move_up = Mozgatás feljebb az oldalsávon
+panel_move_down = Mozgatás lejjebb az oldalsávon
+panel_reset_order = Oldalsáv sorrendjének visszaállítása
+panel_order_reset = Az oldalsáv sorrendje visszaállítva
+switch_to_source = Váltás erre: { $source }
+delete_from_disk = Törlés a lemezről
+remove_from_library = Eltávolítás a könyvtárból
+delete_tracks_disk_body =
+    { $count ->
+        [one] A(z) „{ $name }” törlődik a lemezről. Ez nem vonható vissza.
+       *[other] { $count } dal törlődik a lemezről. Ez nem vonható vissza.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] A(z) „{ $name }” el lesz távolítva a könyvtárból.
+       *[other] { $count } dal el lesz távolítva a könyvtárból.
+    }
+album_delete_disk_body = A(z) „{ $name }” album és a dalai törlődnek a lemezről. Ez nem vonható vissza.
+album_delete_cache_body = A(z) „{ $name }” el lesz távolítva a gyorsítótárból.
+playlist_delete_local_body = A(z) „{ $name }” törlődik. A dalai a könyvtárban maradnak.
+folder_delete_body = A(z) „{ $name }” mappa törlődik. A benne lévő lejátszási listák megmaradnak.
+shortcuts_reassign = Használd itt helyette
+
+# Közös összetevők
+unmute = Hang visszakapcsolása
+step_down = Csökkentés
+step_up = Növelés
+seek_position = Lejátszási pozíció
+form_discard_title = Elvetjük a módosításokat?
+form_discard_body = A nem mentett módosításaid elvesznek.
+color_invalid = Adj meg egy színt #rrggbb formában.
+remove_cover_body = A jelenlegi kép el lesz távolítva.
+radio_live = Élő
+radio_connecting = Csatlakozás…
+radio_no_streams = Ennek az állomásnak nincsenek streamjei
+radio_pin = Hozzáadás a kiválasztottakhoz
+radio_unpin = Eltávolítás a kiválasztottak közül
+radio_more_streams = Mind a { $count } stream megjelenítése
+radio_fewer_streams = Kevesebb stream megjelenítése
+column_move_left = { $column } mozgatása balra
+column_move_right = { $column } mozgatása jobbra
+
+# Oldalak: kezdőlap, könyvtár, lejátszási listák, rádió
+reset_home_confirm = Visszaállítod a Kezdőlap minden szakaszát az eredeti helyére, és újra megjeleníted a rejtetteket?
+hero_shorter = Kiemelt album alacsonyabbra
+hero_taller = Kiemelt album magasabbra
+for_you_failed = Nem sikerült betölteni a keverékedet
+source_signed_out_discover = Jelentkezz be ide: { $source }, hogy böngészhess a Felfedezésben.
+server_playlist_detail = Szerveren lévő lejátszási lista · { $detail }
+cd_rip_hide = Elrejtés
+cd_rip_runs_on = A CD-másolás a háttérben folytatódik.
+no_artists_found = A könyvtárban még nincsenek előadók
+playlist_tracks_unavailable = Ezek a dalok még nincsenek a könyvtárban
+playlist_tracks_unavailable_detail = A könyvtár szinkronizálása után jelennek meg.
+playlist_folder_empty = Ez a mappa üres
+playlist_folder_empty_detail = Helyezz ide egy lejátszási listát a menüjéből.
+radio_no_stations = Jelenleg nincs elérhető állomás
+radio_showing_top = Top { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } kiválasztott állomás van elrejtve a keresés miatt
+       *[other] { $count } kiválasztott állomás van elrejtve a keresés miatt
+    }
+
+# Oldalak: beállítások, első beállítás, dalszövegek, metaadatok
+settings_locked_count =
+    { $count ->
+        [one] { $count } beállítás külső helyről van rögzítve, itt nem módosítható.
+       *[other] { $count } beállítás külső helyről van rögzítve, itt nem módosítható.
+    }
+theme_delete_body = A(z) „{ $name }” végleg törlődik.
+theme_delete_in_use_body = A(z) „{ $name }” végleg törlődik, a Kopuz pedig visszavált az alapértelmezett témára.
+theme_name_required = Adj nevet a témának mentés előtt.
+theme_contrast_low = A szöveg nehezen olvasható ezen a háttéren (kontraszt { $ratio }:1, a cél 4,5:1).
+custom_font_overridden = Nincs használatban: a Felület alatti { $font } betűtípus veszi át a helyét.
+reduce_animations_overrides_motion = Amíg ez be van kapcsolva, a Felület alatti Mozgás beállításnak nincs hatása.
+interface_motion_overridden = A Megjelenés alatt be van kapcsolva az animációk csökkentése, így a mozgás ki marad.
+interface_font_overrides_file = Ez a betűcsalád használatos a Megjelenés alatt kiválasztott egyéni betűtípusfájl helyett.
+eq_applies_when_on = Kapcsold be az equalizert, hogy hallhasd ezeket a változásokat.
+logs_open_failed = A naplók mappáját nem sikerült megnyitni: { $error }
+logs_export_failed = A naplókat nem sikerült exportálni: { $error }
+logs_exported = A naplók exportálva.
+plugin_remove_body = { $name } el lesz távolítva a Kopuzból. A hozzáadott források és integrációk nem működnek tovább.
+source_delete_body = A(z) „{ $name }” és a bejelentkezése el lesz távolítva, a dalai pedig kikerülnek a könyvtárból.
+folder_removed = { $folder } eltávolítva ebből a forrásból.
+radio_registry_removed = { $url } eltávolítva.
+radio_registry_enabled = { $url } be van kapcsolva.
+radio_registry_url = Nyilvántartás URL-je
+username_required = Add meg a felhasználónevedet.
+password_required = Add meg a jelszavadat.
+music_upload_read_failed = A fájlt nem sikerült beolvasni: { $error }
+lyrics_load_failed = A dalszöveget nem sikerült betölteni
+lyrics_idle = A dalszöveg itt jelenik meg, amikor szól egy dal.
+onboarding_connect_slow = Ez a szokásosnál tovább tart. Ellenőrizd a címet, vagy próbáld újra.
+onboarding_skip_hint = A beállítást később is futtathatod a Beállítások, Általános menüben.
+onboarding_source_removed = { $name } eltávolítva.
+onboarding_ready_no_source = Zenét bármikor hozzáadhatsz a Beállítások, Könyvtár menüben.
+onboarding_ready_title = A beállítás kész
+palette_search_failed = A keresés nem sikerült
+downloads_status = Letöltések: { $pending } sorban, { $failed } sikertelen
+metadata_batch_progress = Mentés: { $done } / { $total }…
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } dal frissítve.
+       *[other] { $count } dal frissítve.
+    }
+cover_read_failed = A képet nem sikerült beolvasni: { $error }
+more_options = További lehetőségek
+folder_name_required = Add meg a mappa nevét
+playlist_link_required = Illessz be egy lejátszási lista linkjét
+prompt_answer_required = Adj meg egy választ
+onboarding_connect_slow_no_address = Ez a szokásosnál tovább tart. Próbáld újra egy pillanat múlva.
+listening_show_stats = Hallgatási statisztikák megjelenítése
+listening_hide_stats = Hallgatási statisztikák elrejtése
+
+marketplace = Piactér
+marketplace_themes = Témák
+marketplace_themes_description = Böngéssz és telepíts a közösség által megosztott témákat.
+marketplace_themes_empty = Még nincsenek közösségi témák. Oszd meg a sajátodat a Beállítások Megjelenés részében.
+marketplace_themes_unreachable = A témapiactér nem érhető el: { $error }
+marketplace_theme_apply = Alkalmazás
+marketplace_theme_active = Aktív
+marketplace_theme_open_editor = Témaszerkesztő megnyitása
+theme_share_marketplace = Megosztás a Piactéren
+theme_share_author = Szerző
+theme_share_author_placeholder = Neved vagy felhasználóneved
+theme_share_author_required = Adj meg egy szerzőnevet a közzététel előtt.
+theme_share_description = Leírás
+theme_share_description_placeholder = Rövid leírás (opcionális)
+theme_share_publish = Közzététel
+theme_share_published = A téma közzétéve a Piactéren.
+theme_quick_start = Gyors kezdés
+theme_from_preset = Indítás sablonból
+theme_seed_color = Kiinduló szín
+theme_generate = Generálás
+theme_from_image = Képből
+theme_from_cover = Aktuális számból
+theme_image_failed = Nem sikerült színeket kinyerni ebből a képből.
+theme_live_preview = Élő előnézet
+theme_reset = Visszaállítás
 service_summary_qobuz = Qobuz · FLAC

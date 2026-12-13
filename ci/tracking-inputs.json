@@ -9,6 +9,9 @@
     },
     "rust-overlay": {
       "source": "github:oxalica/rust-overlay"
+    },
+    "kopuz-legacy": {
+      "source": "github:Kopuz-org/kopuz-legacy/d74dae5cc0cda969c73f776e05e45b76042c6cad"
     }
   }
 }

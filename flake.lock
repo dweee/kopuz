@@ -16,25 +16,43 @@
         "type": "github"
       }
     },
+    "kopuz-legacy": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796738610,
+        "narHash": "sha256-R7y+eEQQxlibDHGLuZEzanonjmiYPVusB/JPj7RS3xA=",
+        "owner": "Kopuz-org",
+        "repo": "kopuz-legacy",
+        "rev": "d74dae5cc0cda969c73f776e05e45b76042c6cad",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Kopuz-org",
+        "repo": "kopuz-legacy",
+        "rev": "d74dae5cc0cda969c73f776e05e45b76042c6cad",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1797063924,
-        "narHash": "sha256-MCXuQDlnyoITpRVY7MJI9o7i1gMrQZnb5GHySEm4Gsk=",
+        "lastModified": 1797129329,
+        "narHash": "sha256-tdFCJrxS/7E/xuRODL7mgtJleCqVhIBq+kmGPQSyUic=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "e353c1182a03116ab466431d643f0b197fb34e94",
+        "rev": "db9ff8c1a06325c116c1976da367de27ac81d572",
         "type": "github"
       },
       "original": {
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "e353c1182a03116ab466431d643f0b197fb34e94",
+        "rev": "db9ff8c1a06325c116c1976da367de27ac81d572",
         "type": "github"
       }
     },
     "root": {
       "inputs": {
         "crane": "crane",
+        "kopuz-legacy": "kopuz-legacy",
         "nixpkgs": "nixpkgs",
         "rust-overlay": "rust-overlay"
       }
@@ -46,17 +64,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1797011676,
-        "narHash": "sha256-KXEAssYuJ2WRdhxEYNBnWWFpcAk7MFJwJxNb5y35FHc=",
+        "lastModified": 1797093872,
+        "narHash": "sha256-qGbmxE1eJOYSeCiJwKjpc6Szh4Fn/G4E13Gd55hGqew=",
         "owner": "oxalica",
         "repo": "rust-overlay",
-        "rev": "50e7fb59e4cb12a3371e42eebfb392fe9ffc963d",
+        "rev": "4e81a34ecf6f8bb19dd28a404b2682af0ae7f6f3",
         "type": "github"
       },
       "original": {
         "owner": "oxalica",
         "repo": "rust-overlay",
-        "rev": "50e7fb59e4cb12a3371e42eebfb392fe9ffc963d",
+        "rev": "4e81a34ecf6f8bb19dd28a404b2682af0ae7f6f3",
         "type": "github"
       }
     }

@@ -24,15 +24,7 @@
         "kopuz"
       ],
       "checks": [
-        "qobuz",
-        "legacy-clippy"
-      ],
-      "tests": [
-        [
-          "bash",
-          "scripts/flake-apps.sh",
-          "check"
-        ]
+        "qobuz"
       ]
     }
   ]

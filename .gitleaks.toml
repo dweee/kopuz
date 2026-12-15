@@ -12,6 +12,16 @@ regexes = [
 ]
 
 [[rules]]
+id = "gcp-api-key"
+
+[[rules.allowlists]]
+description = "YouTube's public web-client key that bgutils sends to the BotGuard attestation service; it ships in every youtube.com page and is not an account credential"
+condition = "AND"
+paths = ['''^daemon/server/src/ytmusic/botguard/hosted\.rs$''']
+regexTarget = "secret"
+regexes = ['''^AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw$''']
+
+[[rules]]
 id = "generic-api-key"
 
 [[rules.allowlists]]

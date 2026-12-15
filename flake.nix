@@ -8,20 +8,12 @@
     url = "github:oxalica/rust-overlay/620b6d10bec8609fc1978eeab96076a56cbf8221";
     inputs.nixpkgs.follows = "nixpkgs";
   };
-  # The legacy Dioxus app is upstream's apps/legacy submodule, which a GitHub
-  # flake fetch leaves empty. Held at the submodule's commit
-  # (scripts/flake-apps.sh check); move both together.
-  inputs.kopuz-legacy = {
-    url = "github:Kopuz-org/kopuz-legacy/d74dae5cc0cda969c73f776e05e45b76042c6cad";
-    flake = false;
-  };
   outputs =
     {
       self,
       nixpkgs,
       crane,
       rust-overlay,
-      kopuz-legacy,
       ...
     }:
     let
@@ -44,7 +36,6 @@
         in
         pkgs.callPackage ./nix/package.nix {
           gitRev = self.rev or self.dirtyRev or null;
-          legacySource = kopuz-legacy;
           craneLib = (crane.mkLib pkgs).overrideToolchain (
             p: p.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml
           );
@@ -57,7 +48,6 @@
       });
       checks = nixpkgs.lib.genAttrs systems (system: {
         qobuz = (packagesFor system).qobuzTests;
-        legacy-clippy = (packagesFor system).legacyClippy;
       });
       devShells = nixpkgs.lib.genAttrs systems (
         system:

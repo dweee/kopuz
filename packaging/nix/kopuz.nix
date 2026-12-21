@@ -47,6 +47,8 @@ let
 
   commonArgs = {
     inherit pname version src;
+    # crane reads the description from here, and would otherwise build src during evaluation to find it.
+    cargoToml = ../../Cargo.toml;
     nativeBuildInputs = [
       pkg-config
       cmake
@@ -101,8 +103,10 @@ let
     };
 
   # crane stubs every crate in src for the deps build, but the patched gpui platform crate is a dependency.
+  # It reads the manifests during evaluation, so give it the plain tree: the stamped one would have to be
+  # built first. The stamp only sets the app's own version, which no dependency sees.
   dummySrc = craneLib.mkDummySrc {
-    inherit (commonArgs) src;
+    src = rawSrc;
     extraDummyScript = ''
       rm -rf $out/apps/kopuz/vendor/gpui-pre-linux
       cp -r ${../../apps/kopuz/vendor/gpui-pre-linux} $out/apps/kopuz/vendor/gpui-pre-linux

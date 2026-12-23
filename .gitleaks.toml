@@ -22,6 +22,16 @@ regexTarget = "secret"
 regexes = ['''^AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw$''']
 
 [[rules]]
+id = "jwt"
+
+[[rules.allowlists]]
+description = "Made-up token in upstream's log redaction test (alg HS256, sub 1234567890)"
+condition = "AND"
+paths = ['''^shared/utils/src/logs\.rs$''']
+regexTarget = "secret"
+regexes = ['''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.signaturepart123$''']
+
+[[rules]]
 id = "generic-api-key"
 
 [[rules.allowlists]]

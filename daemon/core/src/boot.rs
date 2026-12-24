@@ -42,6 +42,7 @@ pub struct Core {
     pub favorites: Arc<FavoritesService>,
     pub scrobbler: Arc<crate::Scrobbler>,
     pub station_registry: Arc<radio::registry::StationRegistry>,
+    pub spotify: Arc<crate::SpotifySink>,
     _lease: crate::DatabaseLease,
 }
 
@@ -392,7 +393,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
             .with_mutations(mutations)
             .with_sources(sources)
             .with_downloader(downloader)
-            .with_spotify(spotify)
+            .with_spotify(spotify.clone())
             .with_external_controller(config::MusicService::Jellyfin, jellyfin_remote)
             .with_external_controller(config::MusicService::Subsonic, subsonic_jukebox.clone())
             .with_external_controller(config::MusicService::Custom, subsonic_jukebox)
@@ -431,6 +432,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
         favorites,
         scrobbler,
         station_registry,
+        spotify,
         _lease: lease,
     })
 }
@@ -494,4 +496,5 @@ pub async fn shutdown(core: Core) {
     core.scrobbler.shutdown_reports().await;
     flush_playback_state(&core.session, &core.db).await;
     core.session.persist_now().await;
+    core.spotify.close().await;
 }

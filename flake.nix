@@ -1,6 +1,6 @@
 {
   description = "Kopuz with native Qobuz support";
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/48c47a796af320db85bbc7d66eb56100dad16fdb";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/77c718b28b149f353baf5230f8a4e45455944738";
   # A flake input, not fetchFromGitHub + import: evaluation must not need a
   # build, or the release gate's no-build retained-root evaluation fails.
   inputs.crane.url = "github:ipetkov/crane/d34be037e76a38deabf3b0e5605781e667f806f0";

@@ -251,6 +251,19 @@ impl Kopuz for KopuzGrpc {
         .await
     }
 
+    async fn set_sleep_timer(
+        &self,
+        request: Request<proto::SetSleepTimer>,
+    ) -> Result<Response<proto::MutationResult>, Status> {
+        use proto::set_sleep_timer::After;
+        let after = request.into_inner().after.map(|after| match after {
+            After::AfterMs(ms) => api::SleepAfter::Millis(ms),
+            After::EndOfTrack(_) => api::SleepAfter::EndOfTrack,
+        });
+        self.player_mutation(api::PlayerCommand::SetSleepTimer { after })
+            .await
+    }
+
     async fn set_speed(
         &self,
         request: Request<proto::SetSpeed>,
@@ -2902,10 +2915,12 @@ fn routes(state: Arc<GrpcState>) -> std::io::Result<tonic::transport::server::Ro
         .register_encoded_file_descriptor_set(proto::FILE_DESCRIPTOR_SET)
         .build_v1alpha()
         .map_err(std::io::Error::other)?;
+    // Artwork goes up in one message of up to 32 MiB; tonic stops at 4 by default.
+    let kopuz = KopuzServer::new(KopuzGrpc(state)).max_decoding_message_size(40 * 1024 * 1024);
     Ok(tonic::transport::Server::builder()
         .add_service(reflection_v1)
         .add_service(reflection_v1alpha)
-        .add_service(KopuzServer::new(KopuzGrpc(state))))
+        .add_service(kopuz))
 }
 
 /// Serve the daemon on `listener` until the future is dropped.

@@ -2,10 +2,11 @@
 
 use std::rc::Rc;
 
-use api::LoopMode;
+use api::{LoopMode, SleepAfter, SleepTimer};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, Context, FontWeight, Hsla, IntoElement, ParentElement as _, Pixels,
@@ -17,7 +18,6 @@ use crate::format::{t, t_with};
 use crate::icon_button::{IconButton, IconTone};
 use crate::menu_button::{MenuButton, MenuVariant};
 use crate::menus::Menu;
-use store::SleepAfter;
 
 const SLEEP_MINUTES: [u64; 5] = [5, 15, 30, 45, 60];
 const SPEEDS: [f32; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
@@ -137,6 +137,11 @@ impl PlayPauseButton {
         self
     }
 
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
+        self
+    }
+
     pub fn size(mut self, size: Pixels, glyph: Pixels) -> Self {
         self.size = size;
         self.glyph = glyph;
@@ -235,7 +240,8 @@ impl RenderOnce for PlayPauseButton {
                 .rounded_full()
                 .text_sm()
                 .font_weight(FontWeight::BOLD)
-                .icon(icons::icon(glyph))
+                .when(!self.loading, |button| button.icon(icons::icon(glyph)))
+                .when(self.loading, |button| button.child(Spinner::new().xsmall()))
                 .label(word)
                 .disabled(self.disabled)
                 .when_some(click, |button, click| {
@@ -290,6 +296,7 @@ impl RenderOnce for PlayPauseButton {
                 ))
             })
             .disabled(self.disabled)
+            .loading(self.loading)
             .stop_propagation(self.stop)
             .tooltip(word)
             .when_some(click, |button, click| {
@@ -386,6 +393,7 @@ pub struct Transport {
     filled: bool,
     soft: bool,
     playing: bool,
+    loading: bool,
     loaded: bool,
     shuffle: Option<bool>,
     repeat: Option<LoopMode>,
@@ -406,6 +414,7 @@ impl Transport {
             filled: false,
             soft: false,
             playing: false,
+            loading: false,
             loaded: false,
             shuffle: None,
             repeat: None,
@@ -436,6 +445,11 @@ impl Transport {
 
     pub fn playing(mut self, playing: bool) -> Self {
         self.playing = playing;
+        self
+    }
+
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
         self
     }
 
@@ -545,6 +559,7 @@ impl RenderOnce for Transport {
             .child(
                 PlayPauseButton::new(key("play-pause"))
                     .playing(self.playing)
+                    .loading(self.loading)
                     .size(metrics.play, metrics.play_glyph)
                     .filled(self.filled)
                     .soft(self.soft)
@@ -593,14 +608,16 @@ pub fn playback_extras(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let timer = store::SleepTimer::global(cx).read(cx);
-    let armed = timer.armed();
-    let title = match timer.remaining() {
+    let player = store::PlayerModel::global(cx);
+    let player = player.read(cx);
+    let title = match player.sleep_remaining_ms() {
         Some(left) => t_with(
             "sleep_timer_left",
-            &[("minutes", left.as_secs().div_ceil(60).into())],
+            &[("minutes", left.div_ceil(60_000).into())],
         ),
-        None if armed == Some(SleepAfter::EndOfTrack) => t("sleep_timer_end_of_track"),
+        None if player.state().sleep == Some(SleepTimer::EndOfTrack) => {
+            t("sleep_timer_end_of_track")
+        }
         None => t("sleep_timer"),
     };
     menu.label(t("playback_extras"))
@@ -610,13 +627,19 @@ pub fn playback_extras(
             window,
             cx,
             move |menu, _, cx| {
-                let armed = store::SleepTimer::global(cx).read(cx).armed();
+                let armed =
+                    store::PlayerModel::global(cx).read(cx).state().sleep.map(
+                        |timer| match timer {
+                            SleepTimer::At { duration_ms, .. } => SleepAfter::Millis(duration_ms),
+                            SleepTimer::EndOfTrack => SleepAfter::EndOfTrack,
+                        },
+                    );
                 let choice = |label: SharedString, after: Option<SleepAfter>| {
                     PopupMenuItem::new(label)
                         .checked(armed == after)
                         .on_click(move |_, _, cx| {
-                            store::SleepTimer::global(cx)
-                                .update(cx, |timer, cx| timer.set(after, cx));
+                            store::PlayerModel::global(cx)
+                                .update(cx, |player, cx| player.set_sleep_timer(after, cx));
                         })
                 };
                 SLEEP_MINUTES
@@ -626,7 +649,7 @@ pub fn playback_extras(
                         |menu, minutes| {
                             menu.item(choice(
                                 t_with("sleep_timer_minutes", &[("count", (*minutes).into())]),
-                                Some(SleepAfter::Minutes(*minutes)),
+                                Some(SleepAfter::Millis(*minutes * 60_000)),
                             ))
                         },
                     )

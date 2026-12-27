@@ -708,7 +708,7 @@ async fn a_sonic_path_needs_the_extension() {
 async fn a_failed_extension_probe_is_asked_again() {
     // The server is up for everything but the extension list, as after a timeout.
     let mut routes = mix_routes(true);
-    let advertised = routes.remove("/rest/getOpenSubsonicExtensions.view");
+    let advertised = routes.insert("/rest/getOpenSubsonicExtensions.view", (503, String::new()));
     routes.insert(
         "/rest/findSonicPath.view",
         subsonic_ok(serde_json::json!({
@@ -799,6 +799,7 @@ fn every_built_in_service_has_a_plugin() {
                 | MusicService::YtMusic
                 | MusicService::AppleMusic
                 | MusicService::Spotify
+                | MusicService::Qobuz
                 | MusicService::Nextcloud
                 | MusicService::Smb
                 | MusicService::AudioCd

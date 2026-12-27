@@ -3,6 +3,50 @@
 
 use super::*;
 
+const CHUNK_INVALIDATE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+struct ThrottledInvalidation<'a> {
+    service: &'a LibraryService,
+    table: Table,
+    last: std::time::Instant,
+    dirty: bool,
+}
+
+impl<'a> ThrottledInvalidation<'a> {
+    fn new(service: &'a LibraryService, table: Table) -> Self {
+        Self {
+            service,
+            table,
+            last: std::time::Instant::now(),
+            dirty: false,
+        }
+    }
+
+    fn mark(&mut self) {
+        if self.last.elapsed() >= CHUNK_INVALIDATE_INTERVAL {
+            self.service.invalidate(self.table);
+            self.last = std::time::Instant::now();
+            self.dirty = false;
+        } else {
+            self.dirty = true;
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.dirty {
+            self.service.invalidate(self.table);
+            self.last = std::time::Instant::now();
+            self.dirty = false;
+        }
+    }
+}
+
+impl Drop for ThrottledInvalidation<'_> {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
 /// When each scanned file landed on this machine, as unix seconds: its birth
 /// time, falling back to the mtime on filesystems that do not record one. Birth
 /// time is the closer match for what "recently added" means to someone looking
@@ -145,6 +189,7 @@ impl LibraryService {
                 progress_ctx.progress_throttled("scanning", None, None, Some(file));
             });
             let mut succeeded_dirs: Vec<PathBuf> = Vec::new();
+            let mut incomplete_dirs: Vec<PathBuf> = Vec::new();
             let mut all_fresh_stamps: Vec<(String, i64, i64)> = Vec::new();
             let mut scan_errors: Vec<String> = Vec::new();
             for dir in &scannable_dirs {
@@ -160,9 +205,10 @@ impl LibraryService {
                 )
                 .await
                 {
-                    Ok(stamps) => {
+                    Ok(report) => {
                         succeeded_dirs.push(dir.clone());
-                        all_fresh_stamps.extend(stamps);
+                        incomplete_dirs.extend(report.incomplete_dirs);
+                        all_fresh_stamps.extend(report.stamps);
                     }
                     Err(error) => {
                         tracing::warn!(dir = %dir.display(), %error, "library directory scan failed; preserving existing rows for this root");
@@ -237,6 +283,7 @@ impl LibraryService {
 
             let total = library.tracks.len() as u64;
             let mut done = 0u64;
+            let mut tracks_dirty = ThrottledInvalidation::new(self, Table::Tracks);
             for chunk in library.tracks.chunks(100) {
                 if ctx.cancelled() {
                     return Ok(());
@@ -252,8 +299,9 @@ impl LibraryService {
                 }
                 done += chunk.len() as u64;
                 ctx.progress("persisting", Some(done), Some(total), None);
-                self.invalidate(Table::Tracks);
+                tracks_dirty.mark();
             }
+            drop(tracks_dirty);
             // Finalize album-artist links now that track credits exist, so composite album
             // bylines link to their first shared track credit on the very first scan.
             if !ctx.cancelled() {
@@ -291,33 +339,66 @@ impl LibraryService {
                 .unlinked_artist_keys(&source)
                 .await
                 .map_err(db_error)?;
+            let existing_local: HashMap<String, PathBuf> = self
+                .db
+                .artist_images()
+                .await
+                .map(|(_, photos)| {
+                    photos
+                        .into_iter()
+                        .filter_map(|((photo_source, key), photo)| {
+                            if let reader::ArtistImageRef::Local(path) = photo
+                                && photo_source == source.as_str()
+                            {
+                                Some((key, path))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut assigned_local: HashMap<String, PathBuf> = HashMap::new();
             for (name, image) in &library.local_artist_images {
                 let Some(key) = unlinked.get(name) else {
                     continue;
                 };
+                if !reader::utils::is_artist_image_file(image)
+                    && existing_local.get(key).is_some_and(|stored| {
+                        reader::utils::is_artist_image_file(stored)
+                            && (!succeeded_dirs.iter().any(|dir| stored.starts_with(dir))
+                                || incomplete_dirs.iter().any(|dir| stored.starts_with(dir)))
+                    })
+                {
+                    continue;
+                }
+                assigned_local.insert(key.clone(), image.clone());
                 let path = image.to_string_lossy().into_owned();
                 let _ = self
                     .db
                     .set_artist_image(&source, key, "local", Some(&path))
                     .await;
             }
-            if let Ok((_, photos)) = self.db.artist_images().await {
-                let local_photos: Vec<(String, PathBuf)> = photos
-                    .into_iter()
-                    .filter_map(|((photo_source, key), photo)| {
-                        if let reader::ArtistImageRef::Local(path) = photo
-                            && photo_source == source.as_str()
-                        {
-                            Some((key, path))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
+            if !existing_local.is_empty() {
+                let configured_roots = configured_dirs.clone();
+                let scanned_roots = succeeded_dirs.clone();
+                let skipped_dirs = incomplete_dirs.clone();
                 let gone_keys: Vec<String> = tokio::task::spawn_blocking(move || {
-                    local_photos
+                    existing_local
                         .into_iter()
-                        .filter(|(_, path)| !path.exists())
+                        .filter(|(key, path)| {
+                            if assigned_local.contains_key(key) {
+                                return false;
+                            }
+                            let in_scanned = scanned_roots.iter().any(|dir| path.starts_with(dir));
+                            let in_configured =
+                                configured_roots.iter().any(|dir| path.starts_with(dir));
+                            (!in_configured && !path.exists())
+                                || (in_scanned
+                                    && !skipped_dirs.iter().any(|dir| path.starts_with(dir))
+                                    && (!path.exists()
+                                        || !reader::utils::is_artist_image_file(path)))
+                        })
                         .map(|(key, _)| key)
                         .collect()
                 })
@@ -332,14 +413,78 @@ impl LibraryService {
 
             ctx.progress("indexing covers", None, None, None);
             let missing_local = reader::missing_cover_ids_async(&library).await;
-            let _ = reader::index_local_covers(
+            let previous_track_covers: HashMap<String, Option<String>> = library
+                .tracks
+                .iter()
+                .map(|track| (track.id.key().into_owned(), track.cover.clone()))
+                .collect();
+            let _ = reader::index_local_covers_in_roots(
                 &mut library,
                 self.cover_cache.clone(),
+                Some(succeeded_dirs.clone()),
                 progress.clone(),
             )
             .await;
-            self.persist_resolved_covers(ctx, &source, &library.albums, &missing_local)
-                .await;
+            self.persist_resolved_covers(
+                ctx,
+                &source,
+                &library.albums,
+                &library.tracks,
+                &missing_local,
+            )
+            .await;
+            let db_updated_tracks: Vec<Track> = library
+                .tracks
+                .iter()
+                .filter(|track| {
+                    previous_track_covers.get(track.id.key().as_ref()) != Some(&track.cover)
+                })
+                .cloned()
+                .collect();
+            if !db_updated_tracks.is_empty() && !ctx.cancelled() {
+                for chunk in db_updated_tracks.chunks(100) {
+                    if ctx.cancelled() {
+                        break;
+                    }
+                    if let Err(error) = self.db.upsert_tracks(&source, chunk).await {
+                        tracing::warn!(%error, "track cover persist failed");
+                    }
+                }
+                self.invalidate(Table::Tracks);
+            }
+            if !ctx.cancelled()
+                && let Some(session) = self.session.get()
+            {
+                let album_covers: HashMap<&str, String> = library
+                    .albums
+                    .iter()
+                    .filter_map(|album| {
+                        album
+                            .cover_path
+                            .as_ref()
+                            .map(|path| (album.id.as_str(), path.to_string_lossy().into_owned()))
+                    })
+                    .collect();
+                let session_tracks: Vec<Track> = library
+                    .tracks
+                    .iter()
+                    .filter(|track| {
+                        let key = track.id.key();
+                        previous_track_covers.get(key.as_ref()) != Some(&track.cover)
+                            || track_cover_overrides.get(key.as_ref()) != track.cover.as_ref()
+                    })
+                    .cloned()
+                    .map(|mut track| {
+                        if track.cover.is_none() {
+                            track.cover = album_covers.get(track.album_id.as_str()).cloned();
+                        }
+                        track
+                    })
+                    .collect();
+                if !session_tracks.is_empty() {
+                    session.update_track_metadata(&source, session_tracks);
+                }
+            }
 
             if config.library.auto_fetch_covers && !ctx.cancelled() {
                 ctx.progress("fetching covers", None, None, None);
@@ -349,8 +494,14 @@ impl LibraryService {
                 );
                 let missing_before = reader::missing_cover_ids_async(&library).await;
                 let _ = fetcher.fetch_missing_covers(&mut library).await;
-                self.persist_resolved_covers(ctx, &source, &library.albums, &missing_before)
-                    .await;
+                self.persist_resolved_covers(
+                    ctx,
+                    &source,
+                    &library.albums,
+                    &library.tracks,
+                    &missing_before,
+                )
+                .await;
             }
             if !scan_errors.is_empty() {
                 all_scan_errors.extend(scan_errors);
@@ -370,6 +521,7 @@ impl LibraryService {
         ctx: &JobCtx,
         source: &config::Source,
         albums: &[reader::Album],
+        tracks: &[Track],
         missing_ids: &HashSet<String>,
     ) {
         let mut changed = Vec::new();
@@ -398,7 +550,12 @@ impl LibraryService {
         }
         if !changed.is_empty() {
             if let Some(session) = self.session.get() {
-                session.update_album_covers(source, &changed);
+                let preserved_tracks: HashSet<String> = tracks
+                    .iter()
+                    .filter(|track| track.cover.is_some())
+                    .map(|track| track.id.key().into_owned())
+                    .collect();
+                session.update_album_covers_preserving(source, &changed, preserved_tracks);
             }
             self.invalidate(Table::Albums);
 
@@ -447,6 +604,7 @@ impl LibraryService {
         let fetched_at = utils::unix_now();
         // The server's play counts hold the plays up to this read, and no later one.
         let local_plays = self.db.local_play_counts(&src).await.map_err(db_error)?;
+        let photo_epoch = self.artist_photo_epoch(&src);
         let mut snapshot = source
             .fetch_library_with_progress(Arc::new(move |file| {
                 progress_ctx.progress_throttled("scanning", None, None, Some(file));
@@ -458,6 +616,7 @@ impl LibraryService {
             snapshot.albums.into_iter().map(merge_cover).collect();
         let total = (merged_albums.len() + snapshot.tracks.len()) as u64;
         let mut done = 0u64;
+        let mut albums_dirty = ThrottledInvalidation::new(self, Table::Albums);
         for chunk in merged_albums.chunks(100) {
             if ctx.cancelled() {
                 return Ok(());
@@ -468,8 +627,10 @@ impl LibraryService {
                 .map_err(crate::sources::source_error)?;
             done += chunk.len() as u64;
             ctx.progress("persisting", Some(done), Some(total), None);
-            self.invalidate(Table::Albums);
+            albums_dirty.mark();
         }
+        drop(albums_dirty);
+        let mut tracks_dirty = ThrottledInvalidation::new(self, Table::Tracks);
         for chunk in snapshot.tracks.chunks(100) {
             if ctx.cancelled() {
                 return Ok(());
@@ -480,26 +641,58 @@ impl LibraryService {
                 .map_err(crate::sources::source_error)?;
             done += chunk.len() as u64;
             ctx.progress("persisting", Some(done), Some(total), None);
-            self.invalidate(Table::Tracks);
+            tracks_dirty.mark();
         }
+        drop(tracks_dirty);
         self.db
             .replace_server_track_stats(&src, &snapshot.track_stats, fetched_at, &local_plays)
             .await
             .map_err(db_error)?;
         self.invalidate(Table::Recents);
+        let is_jellyfin = sources.service_for(&src) == Some(config::MusicService::Jellyfin);
         let linked = self.db.linked_artist_keys(&src).await.map_err(db_error)?;
-        for (artist, url) in &snapshot.artists {
-            let (Some(key), Some(url)) = (super::artist_art::credit_key(artist, &linked), url)
-            else {
-                continue;
-            };
-            let _ = source.set_artist_image(&key, "server", Some(url)).await;
+        let mut artists_changed = false;
+        {
+            let _guard = self.artist_photo_sync.lock().await;
+            if self.artist_photo_epoch(&src) == photo_epoch {
+                for (artist, url) in &snapshot.artists {
+                    let Some(key) = super::artist_art::credit_key(artist, &linked) else {
+                        continue;
+                    };
+                    match url {
+                        Some(url) if !server::artist_photo::is_placeholder_url(url) => {
+                            artists_changed |= source
+                                .set_artist_image(&key, "server", Some(url))
+                                .await
+                                .is_ok();
+                        }
+                        _ if is_jellyfin => {
+                            artists_changed |=
+                                source.set_artist_image(&key, "server", None).await.is_ok();
+                            artists_changed |=
+                                source.set_artist_image(&key, "web", None).await.is_ok();
+                        }
+                        _ => {}
+                    }
+                }
+                if artists_changed {
+                    self.bump_artist_photo_epoch(&src);
+                }
+            }
         }
-        // After the tracks: a listing renames only the rows they filed, and outranks their credits.
         match source.name_listed_artists(&snapshot.artists).await {
-            Ok(0) => {}
+            Ok(0) => {
+                if artists_changed {
+                    self.invalidate(Table::Artists);
+                }
+            }
             Ok(_) => self.invalidate(Table::Artists),
-            Err(error) => tracing::warn!(%error, "could not name the listed artists"),
+            Err(error) => {
+                if artists_changed {
+                    self.invalidate(Table::Artists);
+                }
+                tracing::warn!(%error, "could not name the listed artists");
+            }
         }
         let keep_keys: Vec<String> = snapshot
             .tracks

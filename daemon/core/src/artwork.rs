@@ -65,6 +65,11 @@ fn ref_for(target: ArtworkTarget, cover: CoverRef) -> Option<ArtworkRef> {
     }
 }
 
+/// Whether `images` already holds a usable portrait for `key` under `source`, so fallback album/track covers are unnecessary.
+pub fn has_stored_artist_image(source: &str, key: &str, images: &db::ArtistImages) -> bool {
+    artist_cover(source, key, images, None) != CoverRef::None
+}
+
 /// An artist's picture: a custom override, then the source's own photo, then the cover of its first album or else its first track.
 pub fn artist_cover(
     source: &str,
@@ -72,20 +77,47 @@ pub fn artist_cover(
     images: &db::ArtistImages,
     fallback: Option<&CoverRef>,
 ) -> CoverRef {
+    artist_cover_inner(source, key, images, fallback, true)
+}
+
+/// An artist's picture restricted to custom overrides and source-provided images (excluding web lookups and album/track fallbacks).
+pub fn artist_cover_native(source: &str, key: &str, images: &db::ArtistImages) -> CoverRef {
+    artist_cover_inner(source, key, images, None, false)
+}
+
+fn artist_cover_inner(
+    source: &str,
+    key: &str,
+    images: &db::ArtistImages,
+    fallback: Option<&CoverRef>,
+    allow_web: bool,
+) -> CoverRef {
     let (overrides, photos) = images;
     let identity = (source.to_string(), key.to_string());
     if let Some(path) = overrides.get(&identity) {
         return CoverRef::Local(path.clone());
     }
     if let Some(photo) = photos.get(&identity) {
-        return match photo {
-            reader::ArtistImageRef::Local(path) => CoverRef::Local(path.clone()),
-            // A Subsonic photo is kept as its cover id and signed when fetched; anything else is a plain URL.
-            reader::ArtistImageRef::Remote(url) => match CoverRef::parse(url) {
-                CoverRef::None | CoverRef::Local(_) => CoverRef::EmbeddedUrl(url.clone()),
-                typed => typed,
-            },
-        };
+        match photo {
+            reader::ArtistImageRef::Local(path) => return CoverRef::Local(path.clone()),
+            reader::ArtistImageRef::Remote(url)
+                if !server::artist_photo::is_placeholder_url(url) =>
+            {
+                return match CoverRef::parse(url) {
+                    CoverRef::None | CoverRef::Local(_) => CoverRef::EmbeddedUrl(url.clone()),
+                    typed => typed,
+                };
+            }
+            reader::ArtistImageRef::Web(url)
+                if allow_web && !server::artist_photo::is_placeholder_url(url) =>
+            {
+                return match CoverRef::parse(url) {
+                    CoverRef::None | CoverRef::Local(_) => CoverRef::EmbeddedUrl(url.clone()),
+                    typed => typed,
+                };
+            }
+            reader::ArtistImageRef::Remote(_) | reader::ArtistImageRef::Web(_) => {}
+        }
     }
     fallback.cloned().unwrap_or(CoverRef::None)
 }
@@ -155,6 +187,17 @@ pub fn artist_ref(
     ref_for(
         ArtworkTarget::Artist(artist.key.clone()),
         artist_cover(source.as_str(), &artist.key, images, fallback),
+    )
+}
+
+pub fn artist_ref_native(
+    artist: &db::ArtistRow,
+    source: &config::Source,
+    images: &db::ArtistImages,
+) -> Option<ArtworkRef> {
+    ref_for(
+        ArtworkTarget::Artist(artist.key.clone()),
+        artist_cover_native(source.as_str(), &artist.key, images),
     )
 }
 
@@ -348,8 +391,40 @@ impl ArtworkService {
             Located::Url(url) => {
                 let cache_name = remote_cache_name(server, &cover, &url);
                 let reach = server.and_then(server::plugins::Reach::of_installed);
-                self.proxied_payload(&url, &cache_name, hq, reach.as_ref())
+                match self
+                    .proxied_payload(&url, &cache_name, hq, reach.as_ref())
                     .await
+                {
+                    Ok(payload) => Ok(payload),
+                    Err(error)
+                        if error.code == api::ErrorCode::SourceAuthExpired
+                            && matches!(cover, CoverRef::SubsonicItem { .. }) =>
+                    {
+                        let Some(subsonic) = server.filter(|s| {
+                            matches!(
+                                s.service,
+                                config::MusicService::Subsonic | config::MusicService::Custom
+                            )
+                        }) else {
+                            return Err(error);
+                        };
+                        if server::subsonic::url_has_legacy_password(&url)
+                            || !server::subsonic::mark_legacy_auth(&subsonic.url)
+                        {
+                            return Err(error);
+                        }
+                        let Located::Url(retry_url) =
+                            server::cover::locate(Some(subsonic), cover.clone(), width)
+                                .ok_or_else(missing)?
+                        else {
+                            return Err(error);
+                        };
+                        let retry_cache = remote_cache_name(Some(subsonic), &cover, &retry_url);
+                        self.proxied_payload(&retry_url, &retry_cache, hq, reach.as_ref())
+                            .await
+                    }
+                    Err(error) => Err(error),
+                }
             }
         }
     }
@@ -377,12 +452,17 @@ impl ArtworkService {
             ArtworkTarget::Artist(key) => {
                 let artist = crate::artist_row::require(&self.db, active, key).await?;
                 let images = self.db.artist_images().await.map_err(db_error)?;
-                // The cover the listing advertised, so the bytes served are the picture its ref was versioned on.
-                let fallback = self
-                    .db
-                    .artist_fallback_cover(active, &artist.key)
-                    .await
-                    .map_err(db_error)?;
+                if sources.service_for(active) == Some(config::MusicService::Jellyfin) {
+                    return Ok(artist_cover_native(active.as_str(), &artist.key, &images));
+                }
+                let fallback = if !has_stored_artist_image(active.as_str(), &artist.key, &images) {
+                    self.db
+                        .artist_fallback_cover(active, &artist.key)
+                        .await
+                        .map_err(db_error)?
+                } else {
+                    None
+                };
                 Ok(artist_cover(
                     active.as_str(),
                     &artist.key,
@@ -691,6 +771,12 @@ impl ArtworkService {
 
         // Kept out of the cache, or the error would be served as a cover for a week.
         if !is_picture(&bytes) {
+            if server::subsonic::is_token_auth_error_41_body(&bytes) {
+                return Err(ApiError::new(
+                    api::ErrorCode::SourceAuthExpired,
+                    "Subsonic server requires legacy authentication",
+                ));
+            }
             return Err(ApiError::not_found(
                 "the server answered with an error, not artwork",
             ));
@@ -770,7 +856,12 @@ pub(crate) async fn get(
     reach: Option<&server::plugins::Reach>,
 ) -> Result<reqwest::Response, ApiError> {
     let Some(reach) = reach else {
-        return http
+        let client = if server::subsonic::url_has_legacy_password(url) {
+            server::subsonic::legacy_https_client()
+        } else {
+            http
+        };
+        return client
             .get(url)
             .timeout(REMOTE_ARTWORK_TIMEOUT)
             .send()
@@ -805,6 +896,14 @@ pub(crate) async fn get(
             .ok_or_else(|| ApiError::internal("artwork redirect names no location"))?;
         if !reach.allows(next.as_str()) {
             return Err(outside());
+        }
+        if (server::subsonic::url_has_legacy_password(url.as_str())
+            || server::subsonic::url_has_legacy_password(next.as_str()))
+            && !next.scheme().eq_ignore_ascii_case("https")
+        {
+            return Err(ApiError::internal(
+                "refusing non-https redirect for legacy Subsonic auth",
+            ));
         }
         url = next;
     }
@@ -1345,6 +1444,28 @@ pub mod settings {
                     "https://lh3.googleusercontent.com/abc=w1200-h1200-l90-rj",
                     lh3,
                 ]
+            );
+        }
+
+        #[test]
+        fn artist_cover_ignores_cached_placeholder_urls() {
+            let mut photos = std::collections::HashMap::new();
+            photos.insert(
+                ("local".to_string(), "k1".to_string()),
+                reader::ArtistImageRef::Remote(
+                    "https://cdn-images.dzcdn.net/images/artist/d41d8cd98f00b204e9800998ecf8427e/1000x1000-000000-80-0-0.jpg"
+                        .into(),
+                ),
+            );
+            let images = (std::collections::HashMap::new(), photos);
+            assert_eq!(
+                super::super::artist_cover("local", "k1", &images, None),
+                reader::CoverRef::None
+            );
+            let fallback = reader::CoverRef::Local("/covers/solo.jpg".into());
+            assert_eq!(
+                super::super::artist_cover("local", "k1", &images, Some(&fallback)),
+                fallback
             );
         }
     }

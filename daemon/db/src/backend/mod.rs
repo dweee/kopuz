@@ -130,6 +130,8 @@ async fn open_pool(path: &Path) -> Result<SqlitePool, DbError> {
         .synchronous(SqliteSynchronous::Normal)
         .busy_timeout(std::time::Duration::from_secs(5))
         .foreign_keys(true)
+        .pragma("cache_size", "-16384")
+        .pragma("temp_store", "MEMORY")
         .collation(collation::NAME, collation::compare);
     SqlitePoolOptions::new()
         .max_connections(5)
@@ -662,6 +664,15 @@ impl Storage for Native {
         image_ref: Option<&str>,
     ) -> Result<(), DbError> {
         writes::set_artist_image(&self.pool(), source, artist_key, kind, image_ref).await
+    }
+
+    async fn clear_placeholder_artist_image(
+        &self,
+        source: &crate::Source,
+        artist_key: &str,
+        kind: &str,
+    ) -> Result<bool, DbError> {
+        writes::clear_placeholder_artist_image(&self.pool(), source, artist_key, kind).await
     }
 
     async fn update_album_cover(

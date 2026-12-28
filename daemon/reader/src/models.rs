@@ -27,6 +27,8 @@ pub enum ArtistImageRef {
     Local(PathBuf),
     /// A remote URL (from a server sync).
     Remote(String),
+    /// A remote URL resolved from a web lookup rather than the source itself.
+    Web(String),
 }
 
 /// Typed in-memory form of the cover references persisted by older databases
@@ -492,6 +494,8 @@ pub enum CoverChange {
 pub struct TrackEdits {
     pub title: String,
     pub artist: String,
+    pub artists: Vec<String>,
+    pub preserve_artist: bool,
     pub album: String,
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,

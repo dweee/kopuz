@@ -2,7 +2,7 @@
 name: Input and manual version monitoring
 'on':
   schedule:
-  - cron: 13 5,11,17,23 * * *
+  - cron: 13 8 * * *
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -90,13 +90,47 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: python3 ci/update-inputs.py
-    - name: Open a review PR for changed pins
-      env:
-        AUTOMATION_TOKEN: ${{ secrets.UPDATE_TOKEN || github.token }}
-        AUTOMATION_STATUS_TOKEN: ${{ github.token }}
-      run: python3 ci/automation-forge.py inputs
+    - name: Export the resolved pins as data
+      id: export
+      run: python3 ci/automation-forge.py export-inputs --output "$RUNNER_TEMP/input-proposal.json"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ steps.export.outputs.changed == 'true' }}
+      with:
+        name: input-proposal
+        path: ${{ runner.temp }}/input-proposal.json
+        if-no-files-found: error
+        retention-days: 2
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.export.outputs.changed }}
+  publish_inputs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    needs: inputs
+    if: ${{ github.ref == 'refs/heads/flakey' && needs.inputs.outputs.changed == 'true' }}
     permissions:
       contents: write
       pull-requests: write
       actions: write
       statuses: write
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        submodules: false
+        persist-credentials: false
+    - name: Download the pins resolved by this run
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name input-proposal --dir "$RUNNER_TEMP/input"
+    - name: Verify that only pins changed
+      run: python3 ci/automation-forge.py verify-inputs --proposal "$RUNNER_TEMP/input/input-proposal.json"
+    - name: Open or update the PR
+      env:
+        AUTOMATION_TOKEN: ${{ secrets.UPDATE_TOKEN || github.token }}
+        AUTOMATION_STATUS_TOKEN: ${{ github.token }}
+      run: python3 ci/automation-forge.py inputs --proposal "$RUNNER_TEMP/input/input-proposal.json"

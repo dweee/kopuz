@@ -22,6 +22,8 @@ def failure_category(diagnostic):
     # Only these fixed labels reach logs. Never echo client output: it can
     # contain bearer credentials or presigned object URLs.
     for category, pattern, retry in [
+        # The server's fixed answer to a pin on a closure that it no longer has.
+        ('missing-pin-closure', r'server returned 404: closure not found', False),
         ('authentication-rejected', r'Unauthorized|Forbidden|AccessDenied|invalid.*token|HTTP[^\n]*40[13]', False),
         ('tls-validation', r'certificate|UnknownIssuer|TLS.*validation', False),
         ('integrity-mismatch', r'hash mismatch|checksum mismatch|integrity[^\n]*(failed|mismatch)', False),
@@ -114,8 +116,13 @@ def attempt(command, deadline, label):
         subprocess.run(['sleep',str(delay)],check=True)
 
 
-def create_pins(selection):
-    """Upsert named pins on already published closures. Pins are never deleted."""
+def create_pins(selection, allow_missing=False):
+    """Upsert named pins on already published closures. Pins are never deleted.
+
+    Every pin is attempted, so one closure that Niks3 already collected cannot
+    keep the others unpinned. Returns the names whose closure is gone; without
+    allow_missing any such name is a failure once the rest are pinned.
+    """
     pins=json.loads(selection.read_text())
     if (not isinstance(pins,dict) or not pins or len(pins)>32
             or any(not isinstance(n,str) or not PIN.fullmatch(n) for n in pins)
@@ -125,9 +132,19 @@ def create_pins(selection):
     deadline=started+int(os.environ.get('CI_NIKS3_DEADLINE_SECONDS','3600'))
     with tempfile.TemporaryDirectory(prefix='niks3-pins-',dir=os.environ.get('RUNNER_TEMP')) as directory:
         binary, server, auth = client_command(directory)
+        missing=[]
         for name, path in sorted(pins.items()):
-            attempt([binary,'pins','create','--server-url',server,*auth,name,path],deadline,'pin')
-    print('Pinned '+str(len(pins))+' retained release closures in private Niks3.',file=sys.stderr)
+            try:
+                attempt([binary,'pins','create','--server-url',server,*auth,name,path],deadline,'pin')
+            except PublicationFailure as error:
+                if error.category!='missing-pin-closure':
+                    raise
+                missing.append(name)
+                print('Pin '+name+' names a closure that Niks3 no longer has.',file=sys.stderr)
+    print('Pinned '+str(len(pins)-len(missing))+' of '+str(len(pins))+' retained release closures in private Niks3.',file=sys.stderr)
+    if missing and not allow_missing:
+        raise PublicationFailure('missing-pin-closure')
+    return missing
 
 
 def publish(outputs, pin=None):
@@ -161,10 +178,14 @@ if __name__=='__main__':
     parser.add_argument('--outputs',type=Path,default=Path('outputs.txt'))
     parser.add_argument('--pin',help='Pin the single published closure under this name')
     parser.add_argument('--pins',type=Path,help='JSON object of pin name to already published store path')
+    parser.add_argument('--allow-missing',action='store_true',
+                        help='With --pins: print a JSON list of pins whose closure is gone instead of failing')
     args=parser.parse_args()
     try:
         if args.pins:
-            create_pins(args.pins)
+            missing=create_pins(args.pins,args.allow_missing)
+            if args.allow_missing:
+                print(json.dumps(missing))
         else:
             publish(args.outputs, args.pin)
     except (PublicationFailure,ValueError,OSError,KeyError,subprocess.SubprocessError) as error:

@@ -34,22 +34,25 @@ window unless a pin names them. Each build writes a small `release-roots`
 manifest per system (a store path whose references are exactly the release
 roots), pushes it pinned as `<owner>-<name>.<system>.candidate`, and the
 release tag records it under `retention`. Before that, the build re-pins the
-advertised `tested`/`stable` releases and the three newest tags per channel
-under fixed role names (`.tested`, `.stable`, `.tested-recent-1` ...). Pins
-are only created or moved, never deleted; a moved pin returns its previous
-closure to the normal push-age window. A pin failure fails the build, so the
-channel does not advance. Releases tagged before manifests existed are kept
-only by the push-age window until they leave the recovery set.
+advertised `tested`/`stable` releases under fixed role names (`.tested`,
+`.stable`). Pins are only created or moved, never deleted; a moved pin returns
+its previous closure to the normal push-age window, so an older tag is a source
+selection and not a cached release. A pin failure fails the build, so the
+channel does not advance. The one exception is an advertised release that Niks3
+has already collected: the build warns and continues, because only a new release
+can replace it, while the daily audit keeps failing. Releases tagged before
+manifests existed are kept only by the push-age window. A separate job moves the
+same pins right after each promotion, from the tags just published.
 
-The daily full run also verifies the advertised tested/stable revisions and the
-three newest tags per channel against their original build proofs, without
+The daily full run also verifies the advertised tested/stable revisions
+against their original build proofs, without
 source builds. It reads and hashes every NAR, so it is the content audit; it
 does not gate promotion. Historical helper code is never executed. No release
 or cache objects are deleted by this automation. Older tags remain immutable
 source selections, but only this bounded recovery set is pinned and actively
 rechecked; cache uptime is still monitored separately.
 
-Every six hours, the updater resolves `tracking-inputs.json`, uses Nix to write
+Once a day, the updater resolves `tracking-inputs.json`, uses Nix to write
 the lock, pins Git sources exactly in flake.nix and evaluates. Changed pins go
 to one `automation/input-updates` branch and PR per repository, updated in place.
 On Forgejo that PR squash-merges itself once the required checks pass
@@ -91,8 +94,21 @@ Required repository configuration:
   restricted to the trusted source branch. The updater requires Actions write.
   It waits for the dispatched PR checks workflow’s `test` job on the exact head
   and publishes its success with the GitHub Actions token and Statuses write.
+  `testWorkflow` names another workflow with that `test` job (default `pr-checks.yml`).
+- GitHub jobs that never got a hosted runner are retried by
+  `retry-unacquired-runners.yml`, up to three attempts per run. A sweep every two
+  hours covers runs dispatched by a workflow. Other failures are never retried.
+- Release and retention jobs first read the cache's metadata with their own
+  credential and stop when it is refused, instead of building without a cache.
 - Optional `UPDATE_TOKEN` is a repository-scoped app/PAT. With GITHUB_TOKEN,
   GitHub requires approval before the pull_request workflow runs.
+- `updaterApp: true` (GitHub only) opens the input update PR as a GitHub App, so its
+  checks start without approval. It needs a GitHub environment named `updater`,
+  restricted to the source branch, holding the variable `UPDATER_APP_CLIENT_ID` and
+  the secret `UPDATER_APP_PRIVATE_KEY`. Install the App on this repository only, with
+  Contents and Pull requests write, and Checks and Commit statuses read. Do not
+  give it Workflows, Actions or Administration access, or a ruleset bypass. There
+  is no fallback: without the key the updater job fails instead of opening an unchecked PR.
 - Each update is a commit of the current target branch plus the new pins, with
   the previous update head as a parent, so the branch only moves forward and is
   never force-pushed. A candidate whose checks are still pending is left to
@@ -106,10 +122,9 @@ Required repository configuration:
   Linux retention job runs on braco, which executes one job at a time: it queues
   behind other repositories' aarch64 jobs.
 - Schedules keep their cadence (release channels nightly unless overridden by
-  optional `releaseCron`, input updates every six hours) and start at a
+  optional `releaseCron`, input updates daily) and start at a
   per-repository offset derived from a SHA-256 of `owner/name`: release
-  channels at a minute of the UTC day (00:00-23:59), input updates at a
-  minute in each six-hour slot starting at hour 0-5 UTC. The offset is stable,
+  channels and input updates each at a minute of the UTC day. The offset is stable,
   so repositories no longer fire in the same minute. Optional
   `releasePushPaths` restricts `release-channels.yml` push triggers to matching
   paths (for example `flake.nix`, `flake.lock`, and `ci/channels.json` when

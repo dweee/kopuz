@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Configure job-local private Niks3 reads and an optional independent writer."""
 import argparse
+import base64
 from datetime import datetime
+from http.client import HTTPException
 import importlib.util
 import netrc
 import os
@@ -12,6 +14,8 @@ import runpy
 import sys
 import subprocess
 import time
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 KEY = 'niks3.monke.fail-1:q13GqiZgAxx7SyoLZInXoJjviZMOdNpfG03xs0VUD2M='
 
@@ -130,6 +134,56 @@ def configure(oidc=False):
     print('Configured job-local private Niks3 authentication; credentials withheld.')
 
 
+class NoRedirect(HTTPRedirectHandler):
+    """The reader credential goes to the cache origin only."""
+
+    def redirect_request(self, *args):
+        return None
+
+
+class ReaderRejected(ValueError):
+    """The cache answered, but does not serve this reader."""
+
+
+# The endpoint can drop connections while its host is busy or restarting.
+PROBE_DELAYS = (10, 30, 60, 120)
+
+
+def probe(sleep=time.sleep):
+    """Read the cache's own metadata with the job's credential, or fail.
+
+    Nix only warns about a substituter that refuses it and then builds for hours
+    before the release gate notices. Nothing from the response is printed.
+    """
+    url = os.environ['NIKS3_READ_URL']
+    if url not in {'https://niks3.monke.fail', 'https://niks3.monke.fail/oidc'}:
+        raise ValueError('Unexpected cache reader origin')
+    opener = build_opener(NoRedirect)
+    for delay in (*PROBE_DELAYS, None):
+        # Read again on every attempt: the refresh worker replaces the file.
+        user, _, password = netrc.netrc(os.environ['NIKS3_NETRC_FILE']).authenticators('niks3.monke.fail')
+        basic = base64.b64encode((user + ':' + password).encode()).decode()
+        request = Request(url + '/nix-cache-info', headers={'Authorization': 'Basic ' + basic,
+                                                           'Cache-Control': 'no-cache', 'User-Agent': 'dave-fork-ci/1'})
+        try:
+            with opener.open(request, timeout=30) as response:
+                if not response.read(4096).startswith(b'StoreDir:'):
+                    raise ReaderRejected('unexpected cache metadata')
+            print('Niks3 accepts this job as an authenticated reader.')
+            return
+        except HTTPError as error:
+            error.close()
+            if error.code < 500 and error.code != 429:
+                raise ReaderRejected('HTTP ' + str(error.code)) from None
+            reason = 'HTTP ' + str(error.code)
+        except (OSError, HTTPException):
+            reason = 'transport failure'
+        if delay is None:
+            raise ReaderRejected(reason)
+        print('Niks3 reader check: ' + reason + '; retrying in ' + str(delay) + 's', file=sys.stderr, flush=True)
+        sleep(delay)
+
+
 def cleanup():
     directory=auth_directory()
     if directory.is_symlink():
@@ -141,6 +195,7 @@ if __name__ == '__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cleanup',action='store_true')
     parser.add_argument('--oidc',action='store_true')
+    parser.add_argument('--probe',action='store_true',help='Fail unless the cache accepts the configured reader')
     parser.add_argument('--refresh-oidc',action='store_true',help=argparse.SUPPRESS)
     args=parser.parse_args()
     try:
@@ -148,8 +203,14 @@ if __name__ == '__main__':
             cleanup()
         elif args.refresh_oidc:
             refresh_oidc()
+        elif args.probe:
+            probe()
         else:
             configure(args.oidc)
-    except (OSError,ValueError,KeyError,netrc.NetrcParseError):
+    except ReaderRejected as error:
+        print('::error::Niks3 does not serve authenticated reads to this job ('+str(error)+'); '
+              'stopping before any build. Check the cache server, not this repository.',file=sys.stderr)
+        sys.exit(1)
+    except (OSError,ValueError,KeyError,TypeError,netrc.NetrcParseError):
         print('Niks3 authentication configuration failed; credentials withheld.',file=sys.stderr)
         sys.exit(1)

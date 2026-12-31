@@ -1,11 +1,11 @@
 {
   description = "Kopuz with native Qobuz support";
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/4c87f47598375eb745f77380c6140ee000213dff";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/b4899bf1e3e5e70595f1761ad5b057dca260c46a";
   # A flake input, not fetchFromGitHub + import: evaluation must not need a
   # build, or the release gate's no-build retained-root evaluation fails.
   inputs.crane.url = "github:ipetkov/crane/4686550ff7a79ed02bde8837276354f25a9a88fd";
   inputs.rust-overlay = {
-    url = "github:oxalica/rust-overlay/dc0ed2f6afc305ab037ef68366c83e51af2ad3bf";
+    url = "github:oxalica/rust-overlay/a1f0647af3cee99ebb5588c72b326ec46437bd9f";
     inputs.nixpkgs.follows = "nixpkgs";
   };
   outputs =

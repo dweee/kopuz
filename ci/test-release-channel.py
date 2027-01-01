@@ -43,6 +43,9 @@ class ParallelVerification(unittest.TestCase):
                 return x
             if x == 3:
                 raise ValueError('Incomplete cache publication')
+            # On one CPU the other workers could otherwise finish every member
+            # before the thread that raised was scheduled again.
+            __import__('time').sleep(0.01)
             return x
         timer = __import__('threading').Timer(0.5, release.set)
         timer.start()
@@ -118,6 +121,19 @@ class Gates(unittest.TestCase):
         self.assertNotIn('fixture-secret', str(raised.exception))
         self.assertNotIn('/nix/store', str(raised.exception))
 
+    def test_a_cache_warning_does_not_hide_the_build_failure(self):
+        refused = "warning: unable to download 'https://niks3.monke.fail/oidc/nix-cache-info': HTTP error 401\n"
+        for args, stderr, category in [
+            (('nix', 'build'), refused + "error: Cannot build 'x.drv'.\n Reason: builder failed with exit code 1.", 'build'),
+            (('nix', 'build'), refused + "error: Cannot build 'x.drv'.\n Reason: 1 dependency failed.", 'build'),
+            (('nix', 'build'), refused + 'error: hash mismatch in fixed-output derivation', 'source-hash-mismatch'),
+            (('nix', 'path-info'), "error: unable to download 'https://niks3.monke.fail/x': HTTP error 401", 'authorization'),
+            (('nix', 'path-info'), refused + 'error: something else', 'authorization'),
+            (('nix', 'eval'), refused + "error: Cannot build 'x.drv'.", 'transport'),
+        ]:
+            with self.subTest(args=args, stderr=stderr):
+                self.assertEqual(c.command_category(args, stderr), category)
+
     @patch.dict(os.environ, {"NIX_REMOTE": ""})
     def test_read_only_nix_commands_retry_transient_failures_only(self):
         bad = subprocess.CompletedProcess(['nix'], 1, stdout='', stderr='error: HTTP/2 framing error')
@@ -135,6 +151,28 @@ class Gates(unittest.TestCase):
         with patch.object(c.subprocess, 'run', return_value=missing) as run, patch.object(c.time, 'sleep'):
             with self.assertRaises(c.CommandFailure): c.run('nix', 'path-info', 'x')
         self.assertEqual(run.call_count, 1)
+
+    def test_git_fetch_retries_truncated_transfers_but_push_does_not(self):
+        bad = subprocess.CompletedProcess(['git'], 128, stdout='', stderr='error: 45030 bytes of body are still expected\nfatal: early EOF\nfatal: fetch-pack: invalid index-pack output')
+        good = subprocess.CompletedProcess(['git'], 0, stdout='', stderr='')
+        with patch.object(c.subprocess, 'run', side_effect=[bad, good]) as run, patch.object(c.time, 'sleep'), \
+                patch.object(c, 'ensure_daemon') as daemon:
+            c.run('git', '-C', 'tree', 'fetch', 'https://example.invalid/r.git', 'a' * 40)
+        self.assertEqual(run.call_count, 2)
+        daemon.assert_not_called()
+        with patch.object(c.subprocess, 'run', return_value=bad) as run, patch.object(c.time, 'sleep'):
+            with self.assertRaises(c.CommandFailure): c.run('git', 'push', 'https://example.invalid/r.git', 'x')
+        self.assertEqual(run.call_count, 1)
+        auth = subprocess.CompletedProcess(['git'], 128, stdout='', stderr='fatal: Authentication failed')
+        with patch.object(c.subprocess, 'run', return_value=auth) as run, patch.object(c.time, 'sleep'):
+            with self.assertRaises(c.CommandFailure): c.run('git', 'fetch', 'https://example.invalid/r.git')
+        self.assertEqual(run.call_count, 1)
+
+    def test_channel_git_uses_http_1_1(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(c.os.environ, {'CHANNEL_TOKEN': 'token'}):
+            env = c.git_env(directory)
+        self.assertEqual((env['GIT_CONFIG_COUNT'], env['GIT_CONFIG_KEY_0'], env['GIT_CONFIG_VALUE_0']),
+                         ('1', 'http.version', 'HTTP/1.1'))
 
     def test_command_failure_detail_is_redacted(self):
         diagnostic = ('building\nerror: unable to download \'https://user:fixture-secret@host/x\': '
@@ -784,9 +822,11 @@ class MergedReleaseTags(unittest.TestCase):
             git('tag','-a','tested-'+sha,'-m',json.dumps(base),env=dict(c.os.environ,GIT_COMMITTER_DATE='2020-01-01T00:00:00Z'))
             git('tag','-a','stable-'+sha,'-m',json.dumps(dict(base, retention={'x86_64-linux': manifest})),
                 env=dict(c.os.environ,GIT_COMMITTER_DATE='2020-01-02T00:00:00Z'))
+            git('branch','tested',sha)
+            git('branch','stable',sha)
             records, roles = c.release_ledger({'forge':'github','remote':repo.as_uri()})
         self.assertEqual(records[sha]['retention'], {'x86_64-linux': manifest})
-        self.assertEqual(roles, {'tested-recent-1': sha, 'stable-recent-1': sha})
+        self.assertEqual(roles, {'tested': sha, 'stable': sha})
 
     def test_a_merged_manifest_makes_an_extra_release_fatal_when_missing(self):
         t = ExpiredRetainedReleases
@@ -947,7 +987,7 @@ class ConflictingProofsOnOneCommit(unittest.TestCase):
         variants = c.record_variants(records[sha])
         self.assertEqual({v['tagChannel']: v['proofs']['x86_64-linux'] for v in variants}, {'tested': 'p'*64, 'stable': 'q'*64})
         self.assertEqual(records[sha]['retention'], {'x86_64-linux': self.MANIFEST})
-        self.assertEqual(set(roles), {'tested', 'stable', 'tested-recent-1', 'stable-recent-1'})
+        self.assertEqual(set(roles), {'tested', 'stable'})
 
     def test_pin_release_succeeds_for_a_new_candidate_and_uses_each_roles_own_manifest(self):
         other = '/nix/store/' + 'd'*32 + '-release-roots'
@@ -1329,17 +1369,16 @@ class RetentionPins(unittest.TestCase):
 
     def test_pin_names_are_fixed_roles_per_repository_and_system(self):
         self.assertEqual(c.pin_name(self.RULES, 'x86_64-linux', 'tested'), 'dweee-fixture.x86_64-linux.tested')
-        self.assertEqual(c.pin_name(self.RULES, 'aarch64-darwin', 'stable-recent-3'), 'dweee-fixture.aarch64-darwin.stable-recent-3')
+        self.assertEqual(c.pin_name(self.RULES, 'aarch64-darwin', 'stable'), 'dweee-fixture.aarch64-darwin.stable')
         for system, role in [('x86_64-linux', 'tested-recent-4'), ('x86_64-linux', 'arbitrary'), ('riscv64-linux', 'tested')]:
             with self.subTest(role=role), self.assertRaises(ValueError): c.pin_name(self.RULES, system, role)
 
     def test_recorded_manifests_become_role_pins_and_older_releases_are_reported(self):
         records = {'a'*40: {'retention': {'x86_64-linux': self.MANIFEST}}, 'b'*40: {'proofs': {}}}
-        roles = {'tested': 'a'*40, 'tested-recent-1': 'a'*40, 'stable': 'b'*40}
+        roles = {'tested': 'a'*40, 'stable': 'b'*40}
         with contextlib.redirect_stdout(io.StringIO()) as output:
             pins = c.retention_pins(self.RULES, 'x86_64-linux', records, roles)
-        self.assertEqual(pins, {'dweee-fixture.x86_64-linux.tested': self.MANIFEST,
-                                'dweee-fixture.x86_64-linux.tested-recent-1': self.MANIFEST})
+        self.assertEqual(pins, {'dweee-fixture.x86_64-linux.tested': self.MANIFEST})
         self.assertIn('stable predates retention manifests', output.getvalue())
         self.assertEqual(c.retention_pins(self.RULES, 'aarch64-linux', records, {'tested': 'a'*40}), {})
         with self.assertRaises(ValueError):
@@ -1359,6 +1398,62 @@ class RetentionPins(unittest.TestCase):
         self.assertIn('--pins', calls[0])
         self.assertIn('--pin', calls[1])
         self.assertEqual(calls[1][calls[1].index('--pin')+1], 'dweee-fixture.x86_64-linux.candidate')
+
+    def pin_with_report(self, report):
+        records = {'a'*40: {'retention': {'x86_64-linux': self.MANIFEST}}}
+        calls = []
+        def run(*args, env=None):
+            calls.append(args)
+            return report if '--pins' in args else ''
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(c, 'release_ledger', return_value=(records, {'stable': 'a'*40, 'tested': 'a'*40})), \
+                patch.object(c, 'release_manifest', return_value=self.MANIFEST), \
+                patch.object(c, 'run', side_effect=run), contextlib.redirect_stdout(io.StringIO()) as output:
+            manifest = c.pin_release(self.RULES, 'x86_64-linux', [A], {}, {}, directory)
+        return manifest, calls, output.getvalue()
+
+    def test_a_collected_advertised_release_does_not_block_its_replacement(self):
+        manifest, calls, output = self.pin_with_report('["dweee-fixture.x86_64-linux.stable"]')
+        self.assertEqual(manifest, self.MANIFEST)
+        self.assertIn('--allow-missing', calls[0])
+        self.assertIn('--pin', calls[1])
+        self.assertIn('::warning::The advertised release behind pin dweee-fixture.x86_64-linux.stable', output)
+        self.assertNotIn('/nix/store', output)
+
+    def test_an_unexpected_pin_report_is_an_error(self):
+        for report in ['["someone-else.x86_64-linux.stable"]', '{"a": 1}', 'not json']:
+            with self.subTest(report=report), self.assertRaises(ValueError): self.pin_with_report(report)
+
+    def pin_advertised(self, channel, report, **policy):
+        other = '/nix/store/' + 'n'*32 + '-release-roots'
+        records = {'a'*40: {'retention': {'x86_64-linux': self.MANIFEST, 'aarch64-linux': other}},
+                   'b'*40: {'retention': {'x86_64-linux': other}}}
+        self.selected = []
+        def run(*args, env=None):
+            self.selected.append(json.loads(Path(args[args.index('--pins')+1]).read_text()))
+            return report
+        with patch.object(c, 'policy', return_value={**self.RULES, 'targets': {'x86_64-linux': [], 'aarch64-linux': []}, **policy}), \
+                patch.object(c, 'release_ledger', return_value=(records, {'tested': 'a'*40, 'stable': 'b'*40})), \
+                patch.object(c, 'run', side_effect=run), contextlib.redirect_stdout(io.StringIO()) as output:
+            c.pin_advertised(channel)
+        return output.getvalue()
+
+    def test_promotion_pins_every_advertised_release_from_the_ledger(self):
+        self.assertIn('Pinned 3 of 3', self.pin_advertised('tested', '[]'))
+        self.assertEqual(set(self.selected[0]), {'dweee-fixture.x86_64-linux.tested', 'dweee-fixture.aarch64-linux.tested',
+                                                 'dweee-fixture.x86_64-linux.stable'})
+
+    def test_promotion_pins_systems_outside_the_current_targets(self):
+        # A cache-only system, and a release whose system the policy has since dropped.
+        for policy in [{'cacheOnlySystems': ['aarch64-linux']}, {}]:
+            with self.subTest(policy=policy):
+                self.assertIn('Pinned 3 of 3', self.pin_advertised('tested', '[]', targets={'x86_64-linux': []}, **policy))
+                self.assertIn('dweee-fixture.aarch64-linux.tested', self.selected[0])
+
+    def test_only_the_promoted_channel_must_still_be_cached(self):
+        stable = '["dweee-fixture.x86_64-linux.stable"]'
+        self.assertIn('::warning::', self.pin_advertised('tested', stable))
+        with self.assertRaises(c.CacheMissing): self.pin_advertised('stable', stable)
 
     def test_promotion_records_validated_retention_manifests(self):
         rules = {'targets': {'x86_64-linux': []}, 'remote': 'https://github.com/dweee/fixture.git',
@@ -1400,12 +1495,14 @@ class RetentionSelection(unittest.TestCase):
             git('tag','-a','stable-'+revisions[0],revisions[0],'-m',json.dumps({'commit':revisions[0]}))
             git('branch','tested',revisions[-1])
             git('branch','stable',revisions[0])
-            records=c.release_refs({'forge':'github','remote':repo.as_uri()})
-            self.assertEqual(set(records),set(revisions[-3:]+[revisions[0]]))
+            git('config','uploadpack.allowFilter','true')
+            with patch.object(c,'run',side_effect=c.run) as run:
+                records=c.release_refs({'forge':'github','remote':repo.as_uri()})
+            fetch=next(call.args for call in run.call_args_list if 'fetch' in call.args)
+            self.assertIn('--depth=1',fetch); self.assertIn('--filter=tree:0',fetch)
+            self.assertEqual(set(records),{revisions[-1],revisions[0]})
             records,roles=c.release_ledger({'forge':'github','remote':repo.as_uri()})
-            self.assertEqual(roles,{'tested':revisions[-1],'stable':revisions[0],
-                                    'tested-recent-1':revisions[4],'tested-recent-2':revisions[3],
-                                    'tested-recent-3':revisions[2],'stable-recent-1':revisions[0]})
+            self.assertEqual(roles,{'tested':revisions[-1],'stable':revisions[0]})
             self.assertTrue(set(roles.values())<=set(records))
 
 

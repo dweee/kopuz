@@ -161,7 +161,7 @@ def failure_category(diagnostic):
         ('cache-signature', r'lacks a signature|is not signed|invalid signature|no trusted signature|is untrusted'),
         ('authorization', r'HTTP[^\n]*(?:401|403)|unauthorized|forbidden|authentication failed'),
         ('daemon-unavailable', r"remote store 'daemon'|cannot connect to socket|daemon-socket"),
-        ('transport', r'unexpected eof|http/2|framing|connection reset|timed out|timeout|internalservererror|HTTP[^\n]*50[0-9]|'
+        ('transport', r'unexpected eof|early eof|bytes of body are still expected|http/2|framing|connection reset|timed out|timeout|internalservererror|HTTP[^\n]*50[0-9]|'
                       r'could not resolve host|resolving timed out|temporary failure in name resolution|connection refused|'
                       r'couldn.t connect|failed to connect|ssl connect error|partial file|transfer closed'),
         ('missing-input-or-output', r'HTTP[^\n]*404|does not exist|no such file|is not valid'),
@@ -260,11 +260,22 @@ def restart_daemon():
                          '(see /tmp/nix-daemon.log on the runner)', 'daemon-unavailable')
 
 
+# Read-only Git network commands. A fetch writes nothing until the whole pack
+# has arrived and been verified, so a truncated transfer ("early EOF") can be
+# retried; pushes never are.
+GIT_READ_ONLY = {'fetch', 'ls-remote'}
+
+
 def with_transport_retries(args, attempt, sleep=None):
-    """Call attempt() again after transport-class failures of `nix` commands."""
-    is_nix = bool(args) and Path(str(args[0])).name == 'nix'
-    retryable = RETRYABLE if is_nix and len(args) > 1 and args[1] in READ_ONLY else {'daemon-unavailable'}
-    delays = iter(TRANSPORT_RETRY_DELAYS if is_nix else ())
+    """Call attempt() again after transport-class failures of read-only `nix` and Git commands."""
+    program = Path(str(args[0])).name if args else ''
+    is_nix = program == 'nix'
+    git_read = program == 'git' and any(str(arg) in GIT_READ_ONLY for arg in args[1:])
+    if git_read:
+        retryable = {'transport'}
+    else:
+        retryable = RETRYABLE if is_nix and len(args) > 1 and args[1] in READ_ONLY else {'daemon-unavailable'}
+    delays = iter(TRANSPORT_RETRY_DELAYS if is_nix or git_read else ())
     while True:
         try:
             return attempt()
@@ -274,7 +285,26 @@ def with_transport_retries(args, attempt, sleep=None):
                 raise
             print('Retrying after ' + error.category + ' failure in ' + str(delay) + 's', file=sys.stderr, flush=True)
             (sleep or time.sleep)(delay)
-            ensure_daemon()
+            if is_nix:
+                ensure_daemon()
+
+
+def command_category(args, diagnostic):
+    """Judge a failed command by its errors, not by warnings it survived.
+
+    A substituter that answers 401 or drops a connection only makes Nix warn and
+    continue. If the build then fails, that failure is what must be reported.
+    """
+    errors = '\n'.join(l for l in diagnostic.splitlines() if not l.lstrip().startswith('warning:'))
+    category = failure_category(errors)
+    cannot_build = re.search(r"cannot build '", errors, re.I)
+    # Evaluation runs with builds disabled, so "Cannot build" there means a
+    # source or substitute could not be fetched, not a genuine build failure.
+    if args[1:2] == ('eval',) and category in {'command-failed', 'build'} and cannot_build:
+        return 'transport'
+    if category != 'command-failed':
+        return category
+    return 'build' if args[1:2] == ('build',) and cannot_build else failure_category(diagnostic)
 
 
 def run(*args, env=None, deadline=None):
@@ -290,12 +320,7 @@ def run(*args, env=None, deadline=None):
             # Nix diagnostics may contain private paths or authenticated URLs. Emit
             # the classification, the status and a redacted tail of Nix error lines.
             diagnostic = (result.stderr or '') + '\n' + (result.stdout or '')
-            category = failure_category(diagnostic)
-            # Evaluation runs with builds disabled, so "Cannot build" there means a
-            # source or substitute could not be fetched, not a genuine build failure.
-            if (len(args) > 1 and args[1] == 'eval' and category in {'command-failed', 'build'}
-                    and re.search(r"cannot build '", diagnostic, re.I)):
-                category = 'transport'
+            category = command_category(args, diagnostic)
             message = category + ' (exit ' + str(result.returncode) + ')'
             detail = safe_detail(diagnostic)
             # Say which program failed: a bare exit status (git exits 128 for every
@@ -1002,11 +1027,10 @@ def merge_records(first, second):
 
 
 def release_ledger(rules):
-    """Advertised channels plus three recent releases per channel; no deletion.
+    """The advertised channels; no deletion.
 
     Returns ({sha: immutable tag record}, {role: sha}). Roles are `tested` and
-    `stable` (the advertised pointers) and `<channel>-recent-<n>` for the n-th
-    newest immutable tag of that channel.
+    `stable`, the advertised pointers.
     """
     token = os.environ.get('SOURCE_TOKEN') or os.environ.get('CHANNEL_TOKEN')
     if rules['forge'] == 'forgejo' and not token:
@@ -1017,16 +1041,13 @@ def release_ledger(rules):
         ledger = str(Path(directory)/'ledger.git')
         run('git', 'init', '--bare', ledger)
         git = ['git', '--git-dir', ledger]
-        run(*git, 'fetch', '--no-tags', rules['remote'],
+        # Only the tag objects and the commits they name are read. Without these
+        # limits every build downloaded the whole history (82 MiB for Kopuz).
+        run(*git, 'fetch', '--no-tags', '--depth=1', '--filter=tree:0', rules['remote'],
             'refs/tags/tested-*:refs/tags/tested-*', 'refs/tags/stable-*:refs/tags/stable-*', env=env)
-        names = run(*git, 'for-each-ref', '--sort=-creatordate', '--format=%(refname)', 'refs/tags').splitlines()
         selected = set()
         roles = {}
         for channel in ['tested', 'stable']:
-            recent = [n for n in names if n.startswith('refs/tags/'+channel+'-')][:3]
-            selected.update(recent)
-            for number, name in enumerate(recent, 1):
-                roles[channel+'-recent-'+str(number)] = name.rsplit('-', 1)[-1]
             pointer = run('git', '-c', 'credential.helper=', 'ls-remote', rules['remote'], 'refs/heads/'+channel, env=env)
             if pointer:
                 selected.add('refs/tags/'+channel+'-'+pointer.split()[0])
@@ -1053,9 +1074,9 @@ def release_refs(rules):
 # window unless a pin names them. Each release records one small manifest per
 # system whose references are exactly its roots. Pins are upserted, never
 # deleted, under fixed role names, so the pinned set stays bounded: the
-# candidate being built plus the advertised and recent recovery releases.
+# candidate being built plus the advertised releases.
 MANIFEST = re.compile(r'/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-release-roots')
-PIN_ROLES = ['tested', 'stable'] + [c + '-recent-' + str(n) for c in ['tested', 'stable'] for n in (1, 2, 3)]
+PIN_ROLES = ['tested', 'stable']
 
 
 def pin_name(rules, system, role):
@@ -1097,16 +1118,62 @@ def retention_pins(rules, system, records, roles):
     return pins
 
 
+def upsert_pins(pins, env, directory):
+    """Create or move pins; returns the names whose closure Niks3 no longer has."""
+    selection = Path(directory) / 'pins.json'
+    selection.write_text(json.dumps(pins, sort_keys=True))
+    missing = json.loads(run(sys.executable, str(ROOT / 'ci/push-niks3.py'), '--pins', str(selection),
+                             '--allow-missing', env=env) or '[]')
+    if not isinstance(missing, list) or not set(missing) <= set(pins):
+        raise ValueError('Invalid pin report')
+    return missing
+
+
+def pin_advertised(channel):
+    """Pin what the channels advertise right after a promotion.
+
+    The names and manifests come from the immutable tags, not from the run that
+    promoted, so a promotion that did not move the channel pins nothing new.
+    """
+    rules = policy()
+    phase('read-release-ledgers')
+    records, roles = release_ledger(rules)
+    # Every system that an advertised release recorded, also one that only the
+    # cache policy lists or that the current policy no longer has.
+    recorded = {system for record in records.values() for variant in record_variants(record)
+                for system in (variant.get('retention') or {})}
+    pins = {}
+    for system in sorted({*rules['targets'], *rules.get('cacheOnlySystems', []), *recorded}):
+        pins.update(retention_pins(rules, system, records, roles))
+    if not pins:
+        print('No advertised release records a retention manifest')
+        return
+    phase('pin-advertised-releases')
+    with tempfile.TemporaryDirectory(prefix='channel-pins-', dir=runner_temp()) as directory:
+        missing = upsert_pins(pins, dict(os.environ), directory)
+    for name in missing:
+        print('::warning::The advertised release behind pin ' + name + ' is no longer in Niks3', flush=True)
+    # The other channel may be older than its retention; the one just promoted may not.
+    if any(name.endswith('.' + channel) for name in missing):
+        raise CacheMissing('cache-missing-output: the promoted ' + channel + ' release is not in the cache')
+    print('Pinned ' + str(len(pins) - len(missing)) + ' of ' + str(len(pins)) + ' advertised release closures')
+
+
 def pin_release(rules, system, roots, env, publish_env, directory):
-    """Re-pin the recovery releases, then pin this candidate. Returns its manifest."""
+    """Re-pin the advertised releases, then pin this candidate. Returns its manifest.
+
+    An advertised release that Niks3 already collected is reported and skipped.
+    It cannot be restored here, and failing would also block the promotion that
+    replaces it. The `retain` audit still fails for it.
+    """
     phase('read-release-ledgers')
     records, roles = release_ledger(rules)
     pins = retention_pins(rules, system, records, roles)
     if pins:
         phase('pin-recovery-releases')
-        selection = Path(directory) / 'pins.json'
-        selection.write_text(json.dumps(pins, sort_keys=True))
-        run(sys.executable, str(ROOT / 'ci/push-niks3.py'), '--pins', str(selection), env=publish_env)
+        for name in upsert_pins(pins, publish_env, directory):
+            print('::warning::The advertised release behind pin ' + name + ' is no longer in Niks3; '
+                  'continuing so that this build can replace it', flush=True)
     phase('pin-release-candidate')
     manifest = release_manifest(roots, env)
     outputs = Path(directory) / 'manifest.txt'
@@ -1531,13 +1598,15 @@ def completed_build_outputs(candidates, env):
     return sorted(entries.keys() - served)
 
 
-def build_with_dependencies(attr, rules, system, visibility, env, publish_env, outputs, label):
+def build_with_dependencies(attr, rules, system, visibility, env, publish_env, outputs, label, root=None):
     candidates = derivation_output_paths(attr, env)
     native_build_ready(rules, system, env)
     phase(label)
     successful_outputs = []
     try:
-        successful_outputs = run('nix', 'build', attr + '^*', *FLAGS, '--fallback', '--no-link',
+        # The root keeps the outputs alive until the caller has verified and pinned them.
+        successful_outputs = run('nix', 'build', attr + '^*', *FLAGS, '--fallback',
+                                 *(['--out-link', str(root)] if root else ['--no-link']),
                                  '--print-out-paths', env=env).splitlines()
         return successful_outputs
     finally:
@@ -1559,6 +1628,12 @@ def build_with_dependencies(attr, rules, system, visibility, env, publish_env, o
                 # The upload succeeded; report the propagating build failure
                 # under its own phase, not as an upload failure.
                 phase(label)
+
+
+def runner_temp():
+    """The job's own temporary directory when the runner provides one."""
+    path = os.environ.get('RUNNER_TEMP')
+    return path if path and Path(path).is_dir() else None
 
 
 def build(system):
@@ -1593,7 +1668,7 @@ def build(system):
         raise ValueError('Channel policy omits a supported system')
     roots = []
     expected = {}
-    with tempfile.TemporaryDirectory(prefix='channel-outputs-') as directory:
+    with tempfile.TemporaryDirectory(prefix='channel-outputs-', dir=runner_temp()) as directory:
         phase('prepare-cache-publisher')
         publish_env = {k: v for k, v in os.environ.items() if k != 'STATUS_TOKEN'}
         outputs = Path(directory) / 'outputs.txt'
@@ -1612,7 +1687,8 @@ def build(system):
                 graph = json.loads(run('nix', 'derivation', 'show', '--recursive', attr, *FLAGS, env=env))
                 guard.check(graph)
             paths = build_with_dependencies(attr, rules, system, target['visibility'], env,
-                                            publish_env, outputs, 'build-required-output')
+                                            publish_env, outputs, 'build-required-output',
+                                            root=Path(directory) / ('root-' + str(index)))
             if not paths or any(not STORE.fullmatch(p) or p.endswith('.drv') for p in paths):
                 raise ValueError('Missing built outputs')
             target_closure = info(paths, env)
@@ -1733,8 +1809,11 @@ def git_env(directory):
     askpass.chmod(0o700)
     # The private-input reader is pull-only and must not shadow this narrowly
     # scoped writer. Never borrow desktop/global Git credentials for promotion.
+    # HTTP/1.1: fetches from git.monke.fail over HTTP/2 were cut short with
+    # "early EOF" (the same fix as the generated checkout step).
     return dict(os.environ, GIT_ASKPASS=str(askpass), GIT_TERMINAL_PROMPT='0',
-                GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
+                GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
+                GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.version', GIT_CONFIG_VALUE_0='HTTP/1.1')
 
 
 def promote(channel, revision, proofs, retention=None):
@@ -1744,7 +1823,7 @@ def promote(channel, revision, proofs, retention=None):
     if set(proofs) != (set(rules['targets']) | set(rules.get('cacheOnlySystems', []))) or any(not re.fullmatch(r'[a-f0-9]{64}', p) for p in proofs.values()):
         raise ValueError('Missing required system proof')
     # Retention manifests are recorded so later builds can keep this release
-    # pinned in Niks3 while it is advertised or in the recent recovery set.
+    # pinned in Niks3 while it is advertised.
     retention = {k: v for k, v in (retention or {}).items() if v}
     if not set(retention) <= set(proofs) or any(not isinstance(v, str) or not MANIFEST.fullmatch(v) for v in retention.values()):
         raise ValueError('Invalid retention manifest')
@@ -1801,7 +1880,7 @@ def promote(channel, revision, proofs, retention=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['build', 'promote', 'policy', 'retain', 'daemon'])
+    parser.add_argument('action', choices=['build', 'promote', 'pin-advertised', 'policy', 'retain', 'daemon'])
     parser.add_argument('--system')
     parser.add_argument('--channel', choices=['tested', 'stable'], default='tested')
     parser.add_argument('--revision')
@@ -1816,6 +1895,8 @@ def main():
             build(args.system)
         elif args.action == 'promote':
             promote(args.channel, args.revision, json.loads(args.proofs), json.loads(args.retention))
+        elif args.action == 'pin-advertised':
+            pin_advertised(args.channel)
         elif args.action == 'retain':
             ensure_daemon()
             retain(args.system)

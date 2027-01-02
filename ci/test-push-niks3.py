@@ -145,5 +145,22 @@ class Publication(unittest.TestCase):
         selection=self.root/'pins.json';selection.write_text(json.dumps({'fixture.pin':self.path}))
         with patch.dict(os.environ,self.env,clear=True),patch.object(publisher.subprocess,'run',return_value=subprocess.CompletedProcess([],1,'','closure not found')):
             with self.assertRaises(publisher.PublicationFailure):publisher.create_pins(selection)
+    def pin_with_one_collected_closure(self,allow_missing,failure='failed: server returned 404: closure not found: store path must be pushed before pinning'):
+        selection=self.root/'pins.json';selection.write_text(json.dumps({'a.stable':self.path,'b.tested':self.path}))
+        def answer(args,**kw):
+            return subprocess.CompletedProcess(args,*((1,'',failure) if 'a.stable' in args else (0,'','')))
+        with patch.dict(os.environ,self.env,clear=True),patch.object(publisher.subprocess,'run',side_effect=answer) as run:
+            try:return publisher.create_pins(selection,allow_missing)
+            finally:self.attempted=[c.args[0][-2] for c in run.call_args_list]
+    def test_a_collected_closure_does_not_keep_the_other_roles_unpinned(self):
+        self.assertEqual(self.pin_with_one_collected_closure(True),['a.stable'])
+        self.assertEqual(self.attempted,['a.stable','b.tested'])
+        with self.assertRaises(publisher.PublicationFailure) as error:self.pin_with_one_collected_closure(False)
+        self.assertEqual(error.exception.category,'missing-pin-closure')
+        self.assertEqual(self.attempted,['a.stable','b.tested'])
+    def test_only_the_missing_closure_answer_is_tolerated(self):
+        for failure in ['server returned 401: Unauthorized','server returned 404: page not found','denied']:
+            with self.subTest(failure=failure),self.assertRaises(publisher.PublicationFailure):
+                self.pin_with_one_collected_closure(True,failure)
 
 if __name__=='__main__':unittest.main()
